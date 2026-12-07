@@ -1,106 +1,102 @@
 # dsh-todo-reminder
 
+**DSH 的全局个人待办。** 侧边栏一个入口、窗口右缘一条常驻待办条，到点弹提醒、能出声、能确认完成——和你所有会话、所有项目都无关的一份清单。
+
 ![npm](https://img.shields.io/npm/v/dsh-todo-reminder)
 ![license](https://img.shields.io/npm/l/dsh-todo-reminder)
 ![dsh](https://img.shields.io/badge/dsh-%3E%3D0.2.0--rc.2-blue)
 ![compat](https://github.com/Meltllsy/dsh-todo-reminder/actions/workflows/compat.yml/badge.svg)
 
-DSH 的**全局个人待办**插件 —— 一份跟你所有会话、所有项目都无关的个人清单。
+![待办面板](docs/panel.png)
 
-## 功能
-
-- **全局面板**：侧边栏「待办」入口打开，浮在页面中央（不再挂在会话列里）—— 任何会话下
-  打开都是同一份内容、同一个位置。新建（标题 / 备注 / 提醒时间 / 提醒样式 / 完成需确认）、
-  完成、删除；待办 / 已完成分区展示。Esc 或点空白处关闭。
-- **右侧待办条（Dock）**：窗口右缘常驻、可收起；收起时直接显示下一件要做的事
-  （到期时间 + 标题），逾期变红；展开可快速添加 / 勾完成 / 稍后提醒；可上下拖动，可关闭。
-- **到期提醒**：host 每 5 秒扫描到期任务，经 SSE 实时推到浏览器弹富 toast，动作有
-  「完成 / 稍后提醒（分钟数可自定义）/ 忽略」；**切出到别的窗口时转成系统原生通知**。
-- **多种提醒样式**：info（蓝）/ success（绿）/ warning（黄）/ danger（红，呼吸动画）。
-- **提醒音**：每种样式可单独开关响铃；音量、音色可调；可试听。
-- **完成需确认**：任务可开启，点「完成」先弹确认框。
-- **Agent 工具**：todo_add / todo_list / todo_complete / todo_snooze / todo_delete。
-
-> 本插件是原来那个「待办 + 会话提醒」二合一插件拆出来的**待办模块**。DSH 会话的
-> 「跑完 / 提问 / 审批」提醒已经独立成 **dsh-session-attention**，两者数据、设置、
-> 声效文件、接口全部独立，可单独安装、单独卸载。
+![操作演示](docs/demo.gif)
 
 ## 安装
 
-从 npm 装（推荐）：
-
 ```bash
-dsh plugin --profile desktop add dsh-todo-reminder    # 桌面端
-dsh plugin --profile web     add dsh-todo-reminder    # 浏览器版
+dsh plugin --profile desktop add dsh-todo-reminder
 ```
 
-从源码装（仓库里已带构建产物 `lib/`，克隆后可直接指过去）：
+`web` 版把 `desktop` 换成 `web` 即可；两个 profile 装的是同一份插件、同一份数据目录。
+
+从源码装（仓库自带 `lib/` 构建产物，克隆即可用）：
 
 ```bash
 git clone https://github.com/Meltllsy/dsh-todo-reminder.git
 dsh plugin --profile desktop add link:<克隆目录>
 ```
 
-> 改了源码想重新构建：`npm install && npm run prepack`（host 半 `tsc` → `lib/`，client 半 `tsdown` → `lib/client.js`）。
-## 设置与数据
+## 能做什么
+
+- **全局面板**：侧边栏「待办」打开，任何会话下都是同一份内容、同一个位置；标题 / 备注 / 到期时间 / 提醒样式 / 完成需确认，待办与已完成分区；`Esc` 或点空白关闭。
+- **右侧待办条**：窗口右缘常驻，收起时直接显示「下一件要做的事」（到期时间 + 标题），逾期变红；展开可快速添加、勾完成、稍后提醒；可上下拖动、可关闭。
+- **到期提醒**：host 每 5 秒扫一次，到点推富 toast，动作是「完成 / 稍后提醒 / 忽略」；切出到别的窗口时转成系统原生通知。
+- **四种样式**：info 提醒 / success 纪念 / warning 注意 / danger 紧急，各自可以单独开关响铃。
+- **提醒音**：音量、音色可调，可试听；有自定义音效文件就用文件，没有就用内置合成音。
+- **给 agent 的 5 个工具**：`todo_add` / `todo_list` / `todo_complete` / `todo_snooze` / `todo_delete`——你直接说「提醒我 20 分钟后交周报」，它就记进去了。
+
+## 限制（先说清楚）
+
+这几条是设计使然，不是待修的 bug：
+
+1. **提醒要有界面在跑。** 到期的判定发生在 host 进程里（每 5 秒一次），但「弹出」必须有一个 DSH 界面（桌面窗口或浏览器标签页）连着。界面完全关掉期间到期的提醒会**暂存在数据文件里，下次打开时补弹**——不会丢，但不会准点响。
+2. **界面全关时没有页面内音效。** 那时只有系统通知，而系统通知只能用系统默认提示音，你自定义的 mp3 不会响。
+3. **提醒精度约 5 秒。** tick 周期是 5 秒，09:00 的提醒可能在 09:00:00–09:00:05 之间到。
+4. **系统通知需要授权。** 首次使用要在系统/浏览器里允许 DSH 发通知，否则只剩页面内 toast。
+5. **数据只在本机。** 不上传、不联网、不同步；换机请自己拷 `todos.json`。
+
+## 数据与接口
 
 | 项 | 位置 |
 |---|---|
 | 数据文件 | `$DSH_HOME/todo-reminder/todos.json`（待办 + 提醒事件 + 设置，原子写） |
 | 自定义提醒音 | `$DSH_HOME/todo-reminder/sound.{mp3,wav,ogg,m4a}` |
-| HTTP 接口 | `/api/todo/state`、`/api/todo/events`（SSE）、`/api/todo/sound`、`/api/todo/{add,update,delete,complete,snooze,dismiss-reminder,set-settings}` |
+| 只读状态 | `GET /api/todo/state` |
+| 实时推送 | `GET /api/todo/events`（SSE） |
+| 写入 | `POST /api/todo/{add,update,delete,complete,snooze,dismiss-reminder,set-settings}` |
+| 其他 | `GET /api/todo/sound`、`POST /api/todo/open-dir` |
 
-拆分后 `todos.json` 里遗留的 `settings.attention` / `settings.ball` 由本插件忽略（不删）；
-它们会被 dsh-session-attention 首次启动时读走做迁移。
+`todos.json` 里如果残留旧版二合一插件写的 `settings.attention` / `settings.ball`，本插件忽略不删，由 [dsh-session-attention](https://github.com/Meltllsy/dsh-session-attention) 首次启动时读走做迁移。
 
-## 提醒音怎么走
+## 配套插件
 
-1. **自定义音效文件优先**：音频解锁后探测 `/api/todo/sound`，命中则解码使用。
-2. **内置合成音兜底**：没有文件 / 解码失败时用 WebAudio 现场合成四种音色。
-3. **系统通知兜底**：音频尚未解锁时，由系统通知自己出声。
+| 插件 | 管什么 |
+|---|---|
+| **dsh-todo-reminder**（本仓库） | 你自己记的事：清单、到期、提醒 |
+| [dsh-session-attention](https://github.com/Meltllsy/dsh-session-attention) | agent 的事：跑完一轮 / 向你提问 / 要审批时提醒，外加活跃会话悬浮球 |
 
-音频解锁靠 document 上的手势监听自动完成（点 DSH 里任何地方即可）。页面内音效在前台/
-后台都会响；**页面完全关闭时不会响**，那时只有系统通知，而浏览器通知只能用系统默认音。
-
-## 构建
-
-```bash
-npm install          # 只需一次
-npm run prepack      # host 半 tsc → lib/；client 半 tsdown → lib/client.js
-```
-
-host 半只依赖 `node:` 内置模块（自包含）；client 半经 tsdown 打包为 ModuleLoader 客户端，React 交给宿主运行时。
+两者数据、设置、音效文件、HTTP 接口全部独立，可单独安装、单独卸载；一起装是「你自己的事 + agent 的事」都有人提醒。
 
 ## 兼容性
 
-本插件依赖 DSH 的一些**内部点**（服务名、事件名、DOM 类名、客户端包格式）。DSH 演进较快，
-这些点在版本之间**会变** —— 插件断掉往往不是插件自己的 bug，而是这里变了。所以仓库里带了一个自检脚本：
+插件依赖 DSH 的一些**内部点**（服务名、事件名、DOM 类名、客户端包格式），DSH 演进快，这些点会变。仓库自带自检脚本：
 
 ```bash
-npm run check:compat                        # 检查本机已装的 DSH
-node scripts/check-compat.mjs --from <dir>  # 检查指定目录（CI 用）
+npm run check:compat                         # 检查本机已装的 DSH
+node scripts/check-compat.mjs --from <dir>   # 检查指定目录（CI 用）
 ```
-
-实测结果：
 
 | DSH 版本 | 结果 |
 |---|---|
-| `0.2.0-rc.2`（当前） | ✅ 15/15 |
-| `0.2.1-alpha.2`（下一个） | ✅ 15/15 |
+| `0.2.0-rc.2` | ✅ 15/15 |
+| `0.2.1-alpha.2` | ✅ 15/15 |
 
-依赖点一览（断哪条、坏哪个功能，脚本输出里都写了）：
+15 个依赖点覆盖：客户端加载器 `__ModuleLoader__` 与 `/plugins` 资源路由、`uiWorkspace.openSession`、host 的 `webServer` / `systemPrompt`、DOM 类名 `sessionRow` / `newSession` / `centerCol`、事件 `session/event` / `turn/end` / `approval/asked` / `tool/call`、工具 `ask_user_question`。断哪条、坏哪个功能，脚本输出里逐条写着。
 
-| 分类 | 依赖点 |
-|---|---|
-| 客户端 | `__ModuleLoader__` 加载器格式、`/plugins` 资源路由 |
-| 服务 | `uiWorkspace.openSession`、会话列表 `byId` 快照、host 的 `webServer` / `systemPrompt` |
-| DOM | 类名含 `sessionRow` / `newSession` / `centerCol` |
-| 事件 | `session/event` / `turn/end` / `approval/asked` / `tool/call` |
-| 工具 | `ask_user_question` |
+GitHub Actions 每周跑一次（含 alpha），不通过自动开 issue。
 
-**GitHub Actions 每周自动跑一次**（含 alpha 版本），不通过就自动开 issue —— 所以 DSH 更新导致的不兼容
-会被提前发现，而不是等用户先撞上。
+## 开发
 
-> 与 [dsh-session-attention](https://github.com/Meltllsy/dsh-session-attention) 是各自独立的插件，互不依赖，可单独安装。
+```bash
+npm install
+npm run build        # host 半：tsc → lib/
+npm run build:client # client 半：tsdown → lib/client.js
+npm run typecheck
+npm run check:compat
+```
 
+host 半只依赖 `node:` 内置模块（零运行时依赖）；client 半由 tsdown 打成 ModuleLoader 客户端包，React 交给宿主运行时。
 
+## License
+
+Apache-2.0
