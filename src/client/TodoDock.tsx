@@ -6,6 +6,7 @@
  * @module dsh-todo-reminder/client/TodoDock
  */
 
+import { t, tp, useT } from './i18n.ts'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactElement } from 'react'
 import { todoStore } from './todo-store.ts'
 import { DEFAULT_TODO_SETTINGS, type ReminderEvent, type TodoItem } from '../types.ts'
@@ -20,12 +21,12 @@ const EDGE = 8
 
 /** 快速添加时可选的提醒时机。 */
 const WHEN_OPTIONS: ReadonlyArray<{ value: string, label: string }> = [
-  { value: 'none', label: '不提醒' },
-  { value: '10', label: '10 分钟后' },
-  { value: '30', label: '30 分钟后' },
-  { value: '60', label: '1 小时后' },
-  { value: '180', label: '3 小时后' },
-  { value: 'tomorrow', label: '明天 9:00' },
+  { value: 'none', label: t('不提醒') },
+  { value: '10', label: t('10 分钟后') },
+  { value: '30', label: t('30 分钟后') },
+  { value: '60', label: t('1 小时后') },
+  { value: '180', label: t('3 小时后') },
+  { value: 'tomorrow', label: t('明天 9:00') },
 ]
 
 /** 把选项换算成到期时间戳；'none' 表示不提醒。 */
@@ -100,6 +101,7 @@ function clip(title: string, max = 22): string {
 }
 
 export function TodoDock(): ReactElement | null {
+  useT() // 订阅主界面语言切换
   const { data } = useSyncExternalStore(todoStore.subscribe, todoStore.getSnapshot)
   const [collapsed, setCollapsed] = useState(loadCollapsed)
   const [y, setY] = useState(loadY)
@@ -234,8 +236,8 @@ export function TodoDock(): ReactElement | null {
         <button
           type="button"
           className="todo-dock-check"
-          title="标记完成"
-          aria-label={`完成 ${todo.title}`}
+          title={t('标记完成')}
+          aria-label={`${t('完成')} ${todo.title}`}
           onClick={() => void todoStore.completeTodo(todo)}
         >
           ✓
@@ -249,16 +251,16 @@ export function TodoDock(): ReactElement | null {
             <button
               type="button"
               className="todo-btn todo-dock-mini"
-              title={`稍后 ${snoozeMinutes[0] ?? 10} 分钟再提醒`}
+              title={tp('稍后 {minutes} 分钟再提醒', { minutes: snoozeMinutes[0] ?? 10 })}
               onClick={() => void todoStore.snooze(reminder, snoozeMinutes[0] ?? 10)}
             >
-              稍后
+              {t('稍后')}
             </button>
           ) : null}
           <button
             type="button"
             className="todo-btn danger todo-dock-mini"
-            title="删除这条待办"
+            title={t('删除这条待办')}
             onClick={() => void todoStore.removeTodo(todo.id)}
           >
             ✕
@@ -272,7 +274,7 @@ export function TodoDock(): ReactElement | null {
 
   if (collapsed) {
     const label = next === undefined
-      ? '暂无待办'
+      ? t('暂无待办')
       : `${next.title}${next.dueAt !== undefined ? `（${dueLabel(next.dueAt, now)}）` : ''}`
     // 探出条件：鼠标停上来，或者下一件快到点了（≤10 分钟 / 已逾期）。
     const peek = hovered || soon
@@ -295,8 +297,8 @@ export function TodoDock(): ReactElement | null {
         }}
         role="button"
         tabIndex={0}
-        aria-label={`待办：${label}`}
-        title={`${label}\n点击展开清单 · 上下拖动可移动`}
+        aria-label={`${t('待办')}：${label}`}
+        title={`${label}\n${t('点击展开清单 · 上下拖动可移动')}`}
         onPointerEnter={() => setHovered(true)}
         onPointerLeave={() => setHovered(false)}
         onPointerDown={onPointerDown}
@@ -318,7 +320,7 @@ export function TodoDock(): ReactElement | null {
         ) : null}
         {showTitle ? (
           <span className="todo-dock-next" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {next === undefined ? '无待办' : clip(next.title, 48)}
+            {next === undefined ? t('无待办') : clip(next.title, 48)}
           </span>
         ) : (
           <span className="todo-dock-idle" style={{ flex: 'none' }}>{pending.length}</span>
@@ -341,11 +343,11 @@ export function TodoDock(): ReactElement | null {
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerCancel}
-        title="拖动可上下移动"
+        title={t('拖动可上下移动')}
       >
         <span className="todo-dock-icon">{overdue ? '⏰' : '📋'}</span>
-        <h3 className="todo-dock-title">待办 {pending.length > 0 ? `(${pending.length})` : ''}</h3>
-        <button type="button" className="todo-btn todo-dock-mini" title="收起到边缘" aria-label="收起" onClick={() => toggleCollapsed(true)}>
+        <h3 className="todo-dock-title">{t('待办')} {pending.length > 0 ? `(${pending.length})` : ''}</h3>
+        <button type="button" className="todo-btn todo-dock-mini" title={t('收起到边缘')} aria-label={t('收起')} onClick={() => toggleCollapsed(true)}>
           ›
         </button>
       </div>
@@ -353,12 +355,12 @@ export function TodoDock(): ReactElement | null {
       <div className="todo-dock-add">
         <input
           className="todo-input"
-          placeholder="要做什么？回车添加"
+          placeholder={t('要做什么？回车添加')}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => { if (event.key === 'Enter') void submit() }}
         />
-        <select className="todo-select todo-dock-when" value={when} onChange={(event) => setWhen(event.target.value)} title="什么时候提醒">
+        <select className="todo-select todo-dock-when" value={when} onChange={(event) => setWhen(event.target.value)} title={t('什么时候提醒')}>
           {WHEN_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>{option.label}</option>
           ))}
@@ -367,7 +369,7 @@ export function TodoDock(): ReactElement | null {
 
       <div className="todo-dock-body">
         {sorted.length === 0 ? (
-          <div className="todo-dock-empty">没有待办。<br />上面加一条，到点会提醒你。</div>
+          <div className="todo-dock-empty">{t('没有待办。')}<br />{t('上面加一条，到点会提醒你。')}</div>
         ) : (
           sorted.map(renderRow)
         )}
@@ -375,7 +377,7 @@ export function TodoDock(): ReactElement | null {
 
       <div className="todo-dock-foot">
         <button type="button" className="todo-btn todo-dock-mini" onClick={() => { todoStore.setPanel(true); toggleCollapsed(true) }}>
-          打开完整面板
+          {t('打开完整面板')}
         </button>
       </div>
     </div>

@@ -11,6 +11,7 @@
  * @module dsh-todo-reminder/client
  */
 
+import { t } from './i18n.ts'
 import type { ReactElement } from 'react'
 import { ReminderLayer } from './ReminderLayer.tsx'
 import { TodoPanel } from './TodoPanel.tsx'
@@ -65,7 +66,7 @@ export function registerPanel(ctx: SeatContext): () => void {
     name: 'sidebar.panellist',
     id: PANEL_ID,
     order: PANEL_ORDER,
-    label: () => '待办',
+    label: () => t('待办'),
   }, PanelIcon)))
   const Page = (): ReactElement => (
     <div className="todo-panel-page" data-dsh-plugin="todo-reminder-layer">

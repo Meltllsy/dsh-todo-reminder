@@ -7,6 +7,7 @@
  * @module dsh-todo-reminder/client
  */
 
+import { attachLocale } from './i18n.ts'
 import { registerOverlay, registerPanel } from './panel-seat.tsx'
 import { injectStyles } from './styles.ts'
 
@@ -23,6 +24,9 @@ export function apply(ctx: TodoClientContext): () => void {
   injectStyles()
 
   const disposers: Array<() => void> = []
+
+  // 文案跟随 DSH 主界面语言（locale 服务可选，缺了退回浏览器语言），随插件一起解绑。
+  try { disposers.push(attachLocale((ctx as any).get?.('locale'))) } catch (error) { console.error('[dsh-todo-reminder] locale 接线失败:', error) }
 
   // 面板 = 外壳官方座位（sidebar.panellist 行 + main 页面），单一实现。
   // 不保留 DOM 注入回退：回退会静默接管，让人以为修好了，实际一直跑旧路径 ——

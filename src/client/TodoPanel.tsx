@@ -3,6 +3,7 @@
  * @module dsh-todo-reminder/client/TodoPanel
  */
 
+import { t, tp, useT } from './i18n.ts'
 import { useEffect, useSyncExternalStore, useState, type ReactElement } from 'react'
 import { todoStore } from './todo-store.ts'
 import { STYLE_META } from './styles.ts'
@@ -30,6 +31,7 @@ function formatDue(ms: number): string {
 }
 
 export function TodoPanel(props: { onClose?: () => void }): ReactElement {
+  useT() // 订阅主界面语言切换
   const onClose = props.onClose
   const { data, expiredReminders } = useSyncExternalStore(todoStore.subscribe, todoStore.getSnapshot)
   const soundByStyle = data?.settings.soundByStyle ?? DEFAULT_TODO_SETTINGS.soundByStyle
@@ -128,17 +130,17 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
             ) : (
               <span className="todo-badge" data-style={todo.reminderStyle}>{meta.icon} {meta.label}</span>
             )}
-            {todo.confirmOnComplete ? <span>完成需确认</span> : null}
+            {todo.confirmOnComplete ? <span>{t('完成需确认')}</span> : null}
           </div>
         </div>
         <div className="todo-actions">
           {!todo.done ? (
             <button type="button" className="todo-btn primary" onClick={() => void todoStore.completeTodo(todo)}>
-              完成
+              {t('完成')}
             </button>
           ) : null}
-          <button type="button" className="todo-btn danger" title="删除" onClick={() => void todoStore.removeTodo(todo.id)}>
-            删除
+          <button type="button" className="todo-btn danger" title={t('删除')} onClick={() => void todoStore.removeTodo(todo.id)}>
+            {t('删除')}
           </button>
         </div>
       </div>
@@ -148,8 +150,8 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
   return (
     <div className="todo-panel">
       <div className="todo-header">
-        <h2 className="todo-title">待办提醒</h2>
-        <span className="todo-count">{pending.length} 待办 · {done.length} 已完成</span>
+        <h2 className="todo-title">{t('待办提醒')}</h2>
+        <span className="todo-count">{pending.length} {t('待办')} · {done.length} {t('已完成')}</span>
         {notifPermission !== 'granted' ? (
           <button
             type="button"
@@ -157,7 +159,7 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
             onClick={() => void requestNotification()}
             title="开启后，切出到别的窗口也能收到系统通知"
           >
-            {notifPermission === 'denied' ? '系统通知已阻止' : '开启系统通知'}
+            {notifPermission === 'denied' ? t('系统通知已阻止') : t('开启系统通知')}
           </button>
         ) : null}
               <button
@@ -171,10 +173,10 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
         </button>
       </div>
 
-      <div className="todo-settings-group">📋 个人待办 —— 你自己的事情</div>
+      <div className="todo-settings-group">{t('📋 个人待办 —— 你自己的事情')}</div>
 
       <div className="todo-settings">
-        <span className="todo-settings-label">响铃样式</span>
+        <span className="todo-settings-label">{t('响铃样式')}</span>
         {REMINDER_STYLES.map((s) => (
           <label className="todo-check" key={s} title={`${STYLE_META[s].label}：这类待办提醒是否出声`}>
             <input
@@ -185,7 +187,7 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
             {STYLE_META[s].icon} {STYLE_META[s].label}
           </label>
         ))}
-        <span className="todo-settings-label">稍后提醒</span>
+        <span className="todo-settings-label">{t('稍后提醒')}</span>
         <input
           className="todo-input"
           style={{ width: 100, flex: 'none' }}
@@ -195,16 +197,16 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
           onKeyDown={(e) => { if (e.key === 'Enter') commitSnooze() }}
           title="稍后提醒的分钟数（逗号分隔，如 5,15,60）"
         />
-        <span className="todo-settings-hint">分钟</span>
+        <span className="todo-settings-hint">{t('分钟')}</span>
       </div>
 
       <div className="todo-settings">
-        <span className="todo-settings-label">待办提醒音</span>
+        <span className="todo-settings-label">{t('待办提醒音')}</span>
         <label className="todo-check" title="开启后，标签页开着也会出声；关闭则只剩系统通知的默认提示音（且仅在切出时）">
           <input type="checkbox" checked={sound.inPage} onChange={(e) => void todoStore.setSound({ inPage: e.target.checked })} />
-          页面内响铃
+          {t('页面内响铃')}
         </label>
-        <span className="todo-settings-hint">音量</span>
+        <span className="todo-settings-hint">{t('音量')}</span>
         <input
           className="todo-range"
           type="range"
@@ -219,7 +221,7 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
           title="待办提醒音量（与会话提醒音量互相独立）"
         />
         <span className="todo-settings-hint">{Math.round(volume * 100)}%</span>
-        <span className="todo-settings-hint">紧急连响</span>
+        <span className="todo-settings-hint">{t('紧急连响')}</span>
         <input
           className="todo-input"
           style={{ width: 56, flex: 'none' }}
@@ -241,7 +243,7 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
           onClick={() => previewSound(previewStyle, volume, previewStyle === 'danger' ? sound.dangerRepeat : 1)}
           title="试听待办提醒音"
         >
-          🔈 试听
+          🔈 {t('试听')}
         </button>
         <button
           type="button"
@@ -249,20 +251,20 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
           title="在文件管理器里打开音效文件所在目录"
           onClick={() => void todoStore.openSoundDir()}
         >
-          📂 打开文件夹
+          📂 {t('打开文件夹')}
         </button>
         <span className="todo-settings-hint">音源 ~/.dsh/todo-reminder/sound.mp3（缺省用内置合成音）</span>
       </div>
 
       <div className="todo-settings">
-        <span className="todo-settings-label">右侧待办条</span>
+        <span className="todo-settings-label">{t('右侧待办条')}</span>
         <label className="todo-check" title="窗口右侧边缘常驻的待办小窗，可收起">
           <input type="checkbox" checked={dock.enabled} onChange={(e) => void todoStore.setDock({ enabled: e.target.checked })} />
-          显示
+          {t('显示')}
         </label>
         <label className="todo-check" title="收起时直接显示下一件要做的事（到期时间 + 标题）">
           <input type="checkbox" checked={dock.showNext} onChange={(e) => void todoStore.setDock({ showNext: e.target.checked })} />
-          收起时显示下一条
+          {t('收起时显示下一条')}
         </label>
       </div>
 
@@ -273,8 +275,8 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
           {data?.warning !== undefined ? <div className="todo-alert-line">⚠ {data.warning}</div> : null}
           {expiredReminders.length > 0 ? (
             <div className="todo-alert-line">
-              🕘 有 {expiredReminders.length} 条提醒超过 30 分钟才被检查到，没有弹窗打扰你。
-              <button type="button" className="todo-btn" onClick={() => void todoStore.dismissExpired()}>全部忽略</button>
+              🕘 {tp('有 {count} 条提醒超过 30 分钟才被检查到，没有弹窗打扰你。', { count: expiredReminders.length })}
+              <button type="button" className="todo-btn" onClick={() => void todoStore.dismissExpired()}>{t('全部忽略')}</button>
             </div>
           ) : null}
         </div>
@@ -284,19 +286,19 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
         <div className="todo-form-row">
           <input
             className="todo-input"
-            placeholder="要提醒自己什么？"
+            placeholder={t('要提醒自己什么？')}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter') void submit() }}
           />
           <button type="button" className="todo-btn primary" disabled={busy || title.trim() === ''} onClick={() => void submit()}>
-            添加
+            {t('添加')}
           </button>
         </div>
         <div className="todo-form-row">
           <input
             className="todo-input"
-            placeholder="备注（可选）"
+            placeholder={t('备注（可选）')}
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
@@ -315,20 +317,20 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
           </select>
           <label className="todo-check">
             <input type="checkbox" checked={confirm} onChange={(e) => setConfirm(e.target.checked)} />
-            完成需确认
+            {t('完成需确认')}
           </label>
         </div>
       </div>
 
       <div className="todo-list">
         {pending.length === 0 && done.length === 0 ? (
-          <div className="todo-empty">还没有待办。添加一条，或设置提醒时间，到期后这里会弹出提醒。</div>
+          <div className="todo-empty">{t('还没有待办。添加一条，或设置提醒时间，到期后这里会弹出提醒。')}</div>
         ) : null}
 
-        {pending.length > 0 ? <div className="todo-section-title">待办</div> : null}
+        {pending.length > 0 ? <div className="todo-section-title">{t('待办')}</div> : null}
         {pending.map(renderItem)}
 
-        {done.length > 0 ? <div className="todo-section-title">已完成</div> : null}
+        {done.length > 0 ? <div className="todo-section-title">{t('已完成')}</div> : null}
         {done.map(renderItem)}
       </div>
     </div>

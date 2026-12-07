@@ -6,6 +6,7 @@
  * @module dsh-todo-reminder/client/ReminderLayer
  */
 
+import { t, tp, useT } from './i18n.ts'
 import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
 import { todoStore } from './todo-store.ts'
 import { STYLE_META } from './styles.ts'
@@ -38,7 +39,7 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
             else void todoStore.dismissReminder(reminder.id)
           }}
         >
-          完成
+          {t('完成')}
         </button>
         {snoozeMinutes.map((minutes) => (
           <button
@@ -47,11 +48,11 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
             key={minutes}
             onClick={() => void todoStore.snooze(reminder, minutes)}
           >
-            稍后{minutes}分钟
+            {tp('稍后 {minutes} 分钟', { minutes })}
           </button>
         ))}
         <button type="button" className="todo-btn" onClick={() => void todoStore.dismissReminder(reminder.id)}>
-          忽略
+          {t('忽略')}
         </button>
       </div>
     </div>
@@ -64,16 +65,16 @@ function ConfirmDialog(): ReactElement | null {
   return (
     <div className="todo-modal-backdrop">
       <div className="todo-modal">
-        <h3 className="todo-modal-title">确认完成</h3>
+        <h3 className="todo-modal-title">{t('确认完成')}</h3>
         <p className="todo-modal-message">
-          确定完成「{confirming.todo.title}」吗？
+          {tp('确定完成「{title}」吗？', { title: confirming.todo.title })}
         </p>
         <div className="todo-modal-footer">
           <button type="button" className="todo-btn" onClick={() => todoStore.cancelConfirm()}>
-            取消
+            {t('取消')}
           </button>
           <button type="button" className="todo-btn primary" onClick={() => void todoStore.confirmComplete()}>
-            确认完成
+            {t('确认完成')}
           </button>
         </div>
       </div>
@@ -82,6 +83,7 @@ function ConfirmDialog(): ReactElement | null {
 }
 
 export function ReminderLayer(): ReactElement {
+  useT() // 订阅主界面语言切换
   const { activeReminders, freshReminders, data } = useSyncExternalStore(todoStore.subscribe, todoStore.getSnapshot)
   const soundByStyle: Record<ReminderStyle, boolean> = data?.settings.soundByStyle ?? DEFAULT_TODO_SETTINGS.soundByStyle
   const snoozeMinutes: number[] = data?.settings.snoozeMinutes ?? DEFAULT_TODO_SETTINGS.snoozeMinutes
@@ -143,7 +145,7 @@ export function ReminderLayer(): ReactElement {
       const meta = STYLE_META[reminder.style]
       try {
         new Notification(`${meta.icon} ${meta.label}：${reminder.title}`, {
-          body: '点击回到 DSH 处理（完成 / 稍后提醒 / 忽略）',
+          body: t('点击回到 DSH 处理（完成 / 稍后提醒 / 忽略）'),
           tag: `dsh-todo-${reminder.id}`,
           // 页面内音效已负责出声时，系统通知静音，避免响两遍；未解锁则交回系统提示音。
           silent: soundSettings.inPage && isSoundReady() ? true : soundByStyle[reminder.style] === false,
