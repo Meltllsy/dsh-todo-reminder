@@ -5,7 +5,7 @@
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, type DockSettings, type ReminderEvent, type ReminderStyle, type SoundSettings, type TodoItem, type TodoSettings } from './types.js'
 
@@ -131,11 +131,12 @@ export function loadDoc(file: string = todoDataFile()): PersistedTodoDoc {
 /** 原子写持久化数据。 */
 export function saveDoc(doc: PersistedTodoDoc, file: string = todoDataFile()): void {
   try {
-    mkdirSync(join(file, '..'), { recursive: true })
+    mkdirSync(dirname(file), { recursive: true })
     const tmp = `${file}.tmp`
     writeFileSync(tmp, JSON.stringify(doc, null, 2), 'utf8')
     renameSync(tmp, file)
-  } catch {
-    // 持久化失败静默：内存态继续可用。
+  } catch (error) {
+    // 持久化失败不阻断内存态（提醒照常跑），但必须留痕：静默失败等于数据悄悄丢。
+    console.error('[dsh-todo-reminder] 写入失败，本次改动只在内存中:', file, error)
   }
 }

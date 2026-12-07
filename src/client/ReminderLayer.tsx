@@ -1,8 +1,8 @@
 /**
- * 提醒层：body 上的全局 React 根，渲染**待办**提醒 toast 栈 + 完成确认弹窗 + 待办 Dock，
- * 并通过 SSE 实时订阅 host 状态变化；标签页在后台时把新提醒转成系统原生通知
- * （切出到别的窗口也能收到）。DSH 会话的完成/审批提醒不在这里 —— 那是
- * dsh-session-attention 的事。
+ * 提醒层：挂在外壳 `shell.overlay` 座位上的浮层，渲染**待办**提醒 toast 栈 +
+ * 完成确认弹窗 + 待办 Dock，并通过 SSE 实时订阅 host 状态变化；标签页在后台时
+ * 把新提醒转成系统原生通知（切出到别的窗口也能收到）。DSH 会话的完成/审批提醒
+ * 不在这里 —— 那是 dsh-session-attention 的事。
  * @module dsh-todo-reminder/client/ReminderLayer
  */
 
