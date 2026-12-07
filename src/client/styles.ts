@@ -327,6 +327,23 @@ export const TODO_CSS = `/* --- 官方 main 座位里的页面外层（外壳只
 
 .todo-range { flex: none; width: 96px; accent-color: var(--dsw-alias-state-business-primary); cursor: pointer; }
 
+/* 存储告警 / 过期提醒提示条：只在真出问题时出现，平时不占位。 */
+.todo-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 2px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.55;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-state-warning-secondary, #b58b00);
+  background: var(--dsw-alias-state-warning-tertiary, rgba(181, 139, 0, 0.1));
+  color: var(--dsw-alias-label-secondary);
+}
+
+.todo-alert-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
 @media (prefers-reduced-motion: reduce){
   .todo-toast { animation: none; }
   .todo-toast[data-style='danger'] { animation: none; }

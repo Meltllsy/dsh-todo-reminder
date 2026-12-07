@@ -40,6 +40,9 @@ export interface TodoItem {
   snoozedUntil?: number
 }
 
+/** 超过这个时长才被调度发现的提醒算「过期」：不再弹 toast / 不再响铃，只计数。 */
+export const STALE_REMINDER_MS = 30 * 60_000
+
 /** 一条待确认（未处理）的提醒事件，展示给用户。 */
 export interface ReminderEvent {
   id: string
@@ -47,6 +50,13 @@ export interface ReminderEvent {
   title: string
   style: ReminderStyle
   firedAt: number
+  /**
+   * 触发时已错过太久（关机 / 休眠 / host 重启后才轮到它）→ 不弹不响，只计数。
+   * 语义放在 host：哪一次 tick 发现的，就由那一次判定新鲜度。
+   */
+  expired?: boolean
+  /** 已被某个窗口认领（多标签页 + 重启后不重放）；缺省表示还没人弹过。 */
+  claimedAt?: number
 }
 
 /** 提醒音设置：页面内音效引擎（自定义音效文件优先，缺失时 WebAudio 合成）。 */
@@ -102,6 +112,11 @@ export interface TodoState {
   reminders: ReminderEvent[]
   settings: TodoSettings
   now: number
+  /**
+   * 非致命存储问题（数据文件损坏已留底 / 部分条目被跳过 / 写入失败）。
+   * 有值时会显示在面板顶部 —— 让「悄悄丢数据」变成「看得见的告警」。
+   */
+  warning?: string
 }
 
 /** SSE 推送信封（待办模块只有状态一种消息）。 */

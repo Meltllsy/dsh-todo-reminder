@@ -282,6 +282,15 @@ export function makeTodoRoutes(service: TodoService): WebRoute[] {
       return { ok: true }
     }),
 
+    // 认领一条提醒：多标签页 / 重启后只有第一个调用者能弹（won:true）。
+    postRoute(`${TODO_API_PREFIX}/claim-reminder`, (body) => {
+      const reminderId = typeof body.reminderId === 'string' ? body.reminderId : ''
+      return service.claimReminder(reminderId)
+    }),
+
+    // 一键清掉「过期未弹」的提醒。
+    postRoute(`${TODO_API_PREFIX}/dismiss-expired`, () => ({ ok: true, removed: service.dismissExpired() })),
+
     postRoute(`${TODO_API_PREFIX}/set-settings`, (body) => {
       const raw = (typeof body.settings === 'object' && body.settings !== null ? body.settings : {}) as Record<string, unknown>
       const settings = service.setSettings({

@@ -31,7 +31,7 @@ function formatDue(ms: number): string {
 
 export function TodoPanel(props: { onClose?: () => void }): ReactElement {
   const onClose = props.onClose
-  const { data } = useSyncExternalStore(todoStore.subscribe, todoStore.getSnapshot)
+  const { data, expiredReminders } = useSyncExternalStore(todoStore.subscribe, todoStore.getSnapshot)
   const soundByStyle = data?.settings.soundByStyle ?? DEFAULT_TODO_SETTINGS.soundByStyle
   const snoozeMinutes = data?.settings.snoozeMinutes ?? DEFAULT_TODO_SETTINGS.snoozeMinutes
   const sound = data?.settings.sound ?? DEFAULT_TODO_SETTINGS.sound
@@ -267,6 +267,18 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
       </div>
 
 
+
+      {(data?.warning !== undefined || expiredReminders.length > 0) ? (
+        <div className="todo-alert" role="status">
+          {data?.warning !== undefined ? <div className="todo-alert-line">⚠ {data.warning}</div> : null}
+          {expiredReminders.length > 0 ? (
+            <div className="todo-alert-line">
+              🕘 有 {expiredReminders.length} 条提醒超过 30 分钟才被检查到，没有弹窗打扰你。
+              <button type="button" className="todo-btn" onClick={() => void todoStore.dismissExpired()}>全部忽略</button>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="todo-form">
         <div className="todo-form-row">

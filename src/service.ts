@@ -6,8 +6,8 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { loadDoc, saveDoc, todoDataFile, type PersistedTodoDoc } from './store.js'
-import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, type DockSettings, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoItem, type TodoPatch, type TodoSettings, type TodoState } from './types.js'
+import { loadDocWithStatus, saveDoc, todoDataFile, type PersistedTodoDoc } from './store.js'
+import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, STALE_REMINDER_MS, type DockSettings, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoItem, type TodoPatch, type TodoSettings, type TodoState } from './types.js'
 
 export interface TodoServiceConfig {
   /** 调度 tick 间隔（ms）。 */
@@ -31,10 +31,16 @@ export class TodoService {
   private doc: PersistedTodoDoc
   private readonly dataFile: string
   private readonly subscribers = new Set<StateListener>()
+  /** 启动时的读取告警（数据文件损坏已留底 / 有条目被跳过）。 */
+  private readonly loadWarning?: string
+  /** 最近一次写入失败的原因（成功即清空）。 */
+  private writeWarning?: string
 
   constructor(dataFile?: string) {
     this.dataFile = dataFile ?? todoDataFile()
-    this.doc = loadDoc(this.dataFile)
+    const loaded = loadDocWithStatus(this.dataFile)
+    this.doc = loaded.doc
+    this.loadWarning = loaded.warning
   }
 
   /** 订阅状态变化（SSE 推送用）。返回取消订阅函数。 */
@@ -47,11 +53,13 @@ export class TodoService {
 
   /** 完整状态快照。 */
   state(): TodoState {
+    const warning = [this.loadWarning, this.writeWarning].filter((w): w is string => typeof w === 'string' && w !== '').join(' ')
     return {
       todos: this.doc.todos.map((t) => ({ ...t })),
       reminders: this.doc.reminders.map((r) => ({ ...r })),
       settings: this.settings(),
       now: Date.now(),
+      ...(warning === '' ? {} : { warning }),
     }
   }
 
@@ -142,6 +150,29 @@ export class TodoService {
     this.flush()
   }
 
+  /**
+   * 认领一条提醒（多标签页 / 重启后不重放的互斥点）。
+   * 谁先把 `claimedAt` 写进 host，谁负责弹；后到的窗口拿 `won:false` 就不再弹。
+   * @returns `won` 表示本次调用是否抢到（首次认领）。
+   */
+  claimReminder(reminderId: string): { ok: boolean; won: boolean; claimedAt?: number } {
+    const reminder = this.doc.reminders.find((r) => r.id === reminderId)
+    if (reminder === undefined) return { ok: false, won: false }
+    if (reminder.claimedAt !== undefined) return { ok: true, won: false, claimedAt: reminder.claimedAt }
+    reminder.claimedAt = Date.now()
+    this.flush()
+    return { ok: true, won: true, claimedAt: reminder.claimedAt }
+  }
+
+  /** 清掉所有「过期未弹」的提醒（面板上的一键忽略）。@returns 清掉的条数。 */
+  dismissExpired(): number {
+    const before = this.doc.reminders.length
+    this.doc.reminders = this.doc.reminders.filter((r) => r.expired !== true)
+    const removed = before - this.doc.reminders.length
+    if (removed > 0) this.flush()
+    return removed
+  }
+
   /** 更新用户设置。 */
   setSettings(patch: TodoSettingsPatch): TodoSettings {
     if (typeof patch.soundByStyle === 'object' && patch.soundByStyle !== null) {
@@ -192,6 +223,8 @@ export class TodoService {
       if (todo.reminded) continue
       if (todo.dueAt > now) continue
       if (todo.snoozedUntil !== undefined && todo.snoozedUntil > now) continue
+      // 刚 snooze 过就按 snooze 的时间点算新鲜度，否则按原始到期点。
+      const point = todo.snoozedUntil ?? todo.dueAt
       todo.reminded = true
       todo.snoozedUntil = undefined
       this.doc.reminders.push({
@@ -200,6 +233,8 @@ export class TodoService {
         title: todo.title,
         style: todo.reminderStyle,
         firedAt: now,
+        // 关机 / 休眠 / host 重启后才轮到它：不弹不响，只作为计数留在状态里。
+        ...(now - point > STALE_REMINDER_MS ? { expired: true } : {}),
       })
       changed = true
     }
@@ -211,7 +246,8 @@ export class TodoService {
   }
 
   private flush(): void {
-    saveDoc(this.doc, this.dataFile)
+    const failure = saveDoc(this.doc, this.dataFile)
+    this.writeWarning = failure
     this.notify()
   }
 

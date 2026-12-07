@@ -33,8 +33,10 @@ export const name = 'todo-reminder'
 /** host 半需要的注入服务。 */
 export const inject = ['webServer', 'timer', 'tools', 'systemPrompt']
 
-/** 面向模型的公告：插件存在性、能力、限制（只讲待办）。 */
-export const TODO_GUIDANCE = '本机已安装 dsh-todo-reminder 插件（个人待办模块）：一份【全局】待办清单，与 DSH 会话、与任何具体任务无关。侧边栏「待办」入口打开待办面板（全局浮层，任何会话下都一样）；窗口右侧边缘常驻一个可收起的待办条（Dock），收起时直接显示下一件要做的事（到期时间 + 标题），逾期变红，展开可快速添加、勾完成、稍后提醒，可上下拖动、可在设置里关闭。任务可设到期时间与提醒样式（info/success/warning/danger），到期弹提醒可「完成 / 稍后提醒 / 忽略」，切出窗口还会弹系统通知；任务可开「完成需确认」。agent 可用 todo_add / todo_list / todo_complete / todo_snooze / todo_delete 管理这份全局列表。提醒音：自定义音效放 ~/.dsh/todo-reminder/sound.mp3（或 .wav/.ogg/.m4a，缺省用内置合成音），音量、音色、每种样式是否响铃都在面板里设置。数据持久化在 ~/.dsh/todo-reminder/todos.json。限制：提醒需要 GUI 标签页打开（后台亦可）才会弹；浏览器完全关闭期间的提醒会暂存，下次打开补弹。用户提到「待办 / todo / 提醒我做事 / 任务清单」时即指本插件。注意：DSH 会话的「跑完 / 提问 / 审批」提醒属于另一个独立插件 dsh-session-attention，与本插件无关。'
+/**
+ * 面向模型的公告（每轮都会占用上下文，所以只留必要事实：入口、工具、限制、数据位置）。
+ */
+export const TODO_GUIDANCE = '本机已安装 dsh-todo-reminder（个人待办：一份全局清单，与具体会话无关）。入口：侧边栏「待办」或窗口右侧常驻 Dock；工具：todo_add / todo_list / todo_complete / todo_snooze / todo_delete。用户说「待办 / 提醒我 / 任务清单」即指本插件。限制：提醒要 GUI 开着才弹，全关期间的提醒下次打开补弹，超过 30 分钟的只计数不弹。数据在 ~/.dsh/todo-reminder/todos.json。会话的跑完 / 提问 / 审批提醒属于另一插件 dsh-session-attention。'
 
 /** 公告 section 在工具引导带的顺序。 */
 const SECTION_ORDER = 201

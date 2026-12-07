@@ -39,6 +39,11 @@ export const todoApi = {
   snooze: (id: string, minutes: number) => todoFetch<{ ok: boolean }>('/api/todo/snooze', { id, minutes }),
   dismissReminder: (reminderId: string) =>
     todoFetch<{ ok: boolean }>('/api/todo/dismiss-reminder', { reminderId }),
+  /** 认领一条提醒：`won:true` 才由本窗口弹（多标签页互斥）。 */
+  claimReminder: (reminderId: string) =>
+    todoFetch<{ ok: boolean, won: boolean, claimedAt?: number }>('/api/todo/claim-reminder', { reminderId }),
+  /** 一键清掉过期未弹的提醒。 */
+  dismissExpired: () => todoFetch<{ ok: boolean, removed: number }>('/api/todo/dismiss-expired', {}),
   setSettings: (settings: {
     soundByStyle?: Partial<Record<ReminderStyle, boolean>>
     snoozeMinutes?: number[]

@@ -23,6 +23,10 @@ export declare class TodoService {
     private doc;
     private readonly dataFile;
     private readonly subscribers;
+    /** 启动时的读取告警（数据文件损坏已留底 / 有条目被跳过）。 */
+    private readonly loadWarning?;
+    /** 最近一次写入失败的原因（成功即清空）。 */
+    private writeWarning?;
     constructor(dataFile?: string);
     /** 订阅状态变化（SSE 推送用）。返回取消订阅函数。 */
     subscribe(listener: StateListener): () => void;
@@ -40,6 +44,18 @@ export declare class TodoService {
     snooze(id: string, minutes: number): TodoItem | null;
     /** 忽略一条提醒（确认已看到，不再提醒）。 */
     dismissReminder(reminderId: string): void;
+    /**
+     * 认领一条提醒（多标签页 / 重启后不重放的互斥点）。
+     * 谁先把 `claimedAt` 写进 host，谁负责弹；后到的窗口拿 `won:false` 就不再弹。
+     * @returns `won` 表示本次调用是否抢到（首次认领）。
+     */
+    claimReminder(reminderId: string): {
+        ok: boolean;
+        won: boolean;
+        claimedAt?: number;
+    };
+    /** 清掉所有「过期未弹」的提醒（面板上的一键忽略）。@returns 清掉的条数。 */
+    dismissExpired(): number;
     /** 更新用户设置。 */
     setSettings(patch: TodoSettingsPatch): TodoSettings;
     /** 当前设置（深拷贝）。 */

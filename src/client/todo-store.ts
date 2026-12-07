@@ -15,8 +15,11 @@ export interface ConfirmRequest {
 export interface TodoClientState {
   data: TodoState | null
   error: string | null
+  /** 要渲染的提醒 toast（未过期；已由本窗口认领或还在等认领结果）。 */
   activeReminders: ReminderEvent[]
-  /** 本轮 applyState 新出现的提醒（已去重，供系统通知消费一次）。 */
+  /** 过期未弹的提醒（超过 30 分钟才被发现）——只计数，不打扰。 */
+  expiredReminders: ReminderEvent[]
+  /** 本轮刚抢到的提醒（供音效 / 系统通知消费一次）。 */
   freshReminders: ReminderEvent[]
   confirming: ConfirmRequest | null
   panelOpen: boolean
@@ -29,14 +32,17 @@ class TodoStore {
     data: null,
     error: null,
     activeReminders: [],
+    expiredReminders: [],
     freshReminders: [],
     confirming: null,
     panelOpen: false,
   }
 
   private readonly listeners = new Set<Listener>()
-  /** 已发过系统通知的提醒 id，避免重复弹。 */
-  private readonly notifiedReminderIds = new Set<string>()
+  /** 本窗口抢到的提醒 id：只有抢到的那一个窗口弹 toast / 响铃 / 发系统通知。 */
+  private readonly mine = new Set<string>()
+  /** 正在认领中的提醒 id（防并发重复请求）。 */
+  private readonly claiming = new Set<string>()
 
   subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener)
@@ -52,11 +58,64 @@ class TodoStore {
     for (const listener of this.listeners) listener()
   }
 
-  /** 用一份 host 状态更新 store，并计算本轮新出现的提醒。 */
+  /** 用一份 host 状态更新 store，并认领还没人弹过的提醒。 */
   applyState(data: TodoState): void {
-    const fresh = data.reminders.filter((r) => !this.notifiedReminderIds.has(r.id))
-    for (const r of fresh) this.notifiedReminderIds.add(r.id)
-    this.set({ data, error: null, activeReminders: data.reminders, freshReminders: fresh })
+    this.set({ data, error: null })
+    this.recomputeReminders()
+    this.claimPendingReminders()
+  }
+
+  /** 由当前 data 重算「要渲染的提醒」与「过期未弹的提醒」。 */
+  private recomputeReminders(): void {
+    const data = this.state.data
+    if (data === null) return
+    // 提醒被完成 / 忽略 / 删除后，认领记录跟着回收，别无限长大。
+    for (const id of this.mine) {
+      if (!data.reminders.some((r) => r.id === id)) this.mine.delete(id)
+    }
+    this.set({
+      // 已过期不弹；别人先认领的也不弹（否则两个窗口各弹一次）。
+      activeReminders: data.reminders.filter((r) => r.expired !== true && (r.claimedAt === undefined || this.mine.has(r.id))),
+      expiredReminders: data.reminders.filter((r) => r.expired === true),
+    })
+  }
+
+  /**
+   * 认领还没人弹过的提醒：host 侧 `claimedAt` 是互斥点，先到先得。
+   * 抢到 → 进 freshReminders（响铃 + 系统通知）；没抢到 → 直接从本地列表移除。
+   */
+  private claimPendingReminders(): void {
+    const data = this.state.data
+    if (data === null) return
+    for (const reminder of data.reminders) {
+      if (reminder.expired === true) continue
+      if (reminder.claimedAt !== undefined) continue
+      if (this.claiming.has(reminder.id) || this.mine.has(reminder.id)) continue
+      this.claiming.add(reminder.id)
+      const settle = (won: boolean): void => {
+        this.claiming.delete(reminder.id)
+        if (!won) {
+          this.recomputeReminders()
+          return
+        }
+        this.mine.add(reminder.id)
+        this.set({ freshReminders: [reminder] })
+        this.recomputeReminders()
+      }
+      void todoApi.claimReminder(reminder.id).then(
+        (result) => settle(result.won !== false),
+        // host 没有这个路由（老版本）/ 网络抖动：本窗口自己弹，宁可多响一次也别丢提醒。
+        () => settle(true),
+      )
+    }
+  }
+
+  /** 清掉过期未弹的提醒（面板上的「全部忽略」）。 */
+  async dismissExpired(): Promise<void> {
+    try {
+      await todoApi.dismissExpired()
+    } catch { /* 忽略：下一次 refresh 会把状态拉回来 */ }
+    await this.refresh()
   }
 
   /** 拉取 host 状态（轮询兜底 / 标签页回到前台时调用）。 */
