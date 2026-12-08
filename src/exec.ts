@@ -230,17 +230,58 @@ export function buildPrompt(todo: TodoItem): string {
   return lines.join('\n')
 }
 
-/** 递归取助手文本时跳过的字段：这些都是事件名 / 角色 / id，不是人话。 */
-const SKIP_KEYS = new Set(['type', 'role', 'id', 'turn', 'kind', 'sessionId', 'requestId', 'cursor'])
+/**
+ * 只沿这些容器字段下钻。真宿主的形状是
+ * `{ records: [{ type: 'event', event: { data: { message: { content: [{ type: 'text', text }] } } } }] }`，
+ * 中间几层都是容器，绕过它们取不到正文；而 `args` / `input` / `output` 里是工具参数和日志，
+ * 一旦下钻就会把 `mode: 'append'` 这种字面量当成"最后一段助手文本"（真机上踩过）。
+ */
+const CONTAINER_KEYS = new Set([
+  'records',
+  'output',
+  'event',
+  'data',
+  'message',
+  'messages',
+  'content',
+  'items',
+  'payload',
+])
 
-/** 从 `wait().output` 里抽最后一段助手文本（形状容错：字符串 / 数组 / 事件记录）。 */
+/** 从 `wait().output` 里抽最后一段助手正文：结构优先，形状不认识才退回宽递归。 */
 export function extractSummary(output: unknown): string {
   const texts: string[] = []
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 10 || value === null || value === undefined) return
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item, depth + 1)
+      return
+    }
+    if (typeof value !== 'object') return
+    const node = value as Record<string, unknown>
+    if (node['type'] === 'text' && typeof node['text'] === 'string') {
+      const trimmed = node['text'].trim()
+      if (trimmed !== '') texts.push(trimmed)
+    }
+    for (const [key, item] of Object.entries(node)) {
+      if (!CONTAINER_KEYS.has(key)) continue
+      visit(item, depth + 1)
+    }
+  }
+  visit(output, 0)
+  const text = texts.length > 0 ? (texts[texts.length - 1] as string) : looseText(output)
+  return text.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_LIMIT)
+}
+
+/** 兜底：结构不认识的宿主实现里，仍然尽量捞出一段人话。 */
+function looseText(output: unknown): string {
+  const found: string[] = []
+  const skip = new Set(['type', 'role', 'id', 'turn', 'kind', 'sessionId', 'requestId', 'cursor'])
   const visit = (value: unknown, depth: number): void => {
     if (depth > 8 || value === null || value === undefined) return
     if (typeof value === 'string') {
       const trimmed = value.trim()
-      if (trimmed !== '') texts.push(trimmed)
+      if (trimmed !== '') found.push(trimmed)
       return
     }
     if (Array.isArray(value)) {
@@ -248,18 +289,15 @@ export function extractSummary(output: unknown): string {
       return
     }
     if (typeof value === 'object') {
-      // 真宿主的形状是 { records: [{ type: 'event', event: { data: { message: { content: [{ type:'text', text } ] } } } }] }，
-      // 只认 text/content 会漏掉中间那几层，所以统一递归所有字段。
       for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
-        if (SKIP_KEYS.has(key)) continue
+        if (skip.has(key)) continue
         visit(item, depth + 1)
       }
     }
   }
   visit(output, 0)
-  const human = texts.filter((t) => t.length > 1 && !/^[a-z-]+\/[a-z-]+$/.test(t) && !t.startsWith('{'))
-  const last = human.pop() ?? ''
-  return last.replace(/\s+/g, ' ').slice(0, SUMMARY_LIMIT)
+  const human = found.filter((t) => t.length > 1 && !/^[a-z-]+\/[a-z-]+$/.test(t) && !t.startsWith('{'))
+  return human.pop() ?? ''
 }
 
 function describe(error: unknown): string {

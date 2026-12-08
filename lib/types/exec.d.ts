@@ -95,5 +95,5 @@ export declare class ExecRunner {
 /** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */ export declare function execKey(todo: TodoItem): string;
 /** 投喂给 agent 的第一条消息：待办标题 + 附加指令 + 收尾要求。 */
 export declare function buildPrompt(todo: TodoItem): string;
-/** 从 `wait().output` 里抽最后一段助手文本（形状容错：字符串 / 数组 / 事件记录）。 */
+/** 从 `wait().output` 里抽最后一段助手正文：结构优先，形状不认识才退回宽递归。 */
 export declare function extractSummary(output: unknown): string;
