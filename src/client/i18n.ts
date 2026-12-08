@@ -162,10 +162,12 @@ type Translate = (key: string) => string
 export interface LocaleFace {
   register(ns: string, locale: string, dict: Record<string, string>): unknown
   bind(ns: string): Translate
+  getLocale?(): { active?: string }
   subscribe?(listener: () => void): () => void
 }
 
 let revision = 0
+let host: LocaleFace | undefined
 let bound: Translate | undefined
 let englishFallback = false
 const listeners = new Set<() => void>()
@@ -180,6 +182,17 @@ function browserPrefersEnglish(): boolean {
   return !/^zh/i.test(language)
 }
 
+/** 外壳当前语言；服务不提供快照时退回浏览器语言。 */
+function activeLanguage(): string {
+  try {
+    const snapshot = host?.getLocale?.()
+    if (snapshot !== undefined && typeof snapshot.active === 'string' && snapshot.active !== '') {
+      return snapshot.active
+    }
+  } catch { }
+  return typeof navigator === 'undefined' ? 'zh' : navigator.language || 'zh'
+}
+
 /**
  * 接入外壳 locale 服务；`undefined` 表示服务不存在（老版本 DSH），退回浏览器语言。
  * @returns 解绑函数（随插件 dispose 调用）。
@@ -189,6 +202,7 @@ export function attachLocale(face: LocaleFace | undefined): () => void {
     try {
       // 同一 (ns, locale) 只能登记一次：热重载时第二次会抛，但词典已在，
       // 吞掉即可继续 bind —— 否则一次热更新就把英文界面悄悄弄丢。
+      host = face
       for (const locale of EN_LOCALES) {
         try { face.register.call(face, NS, locale, EN) } catch { }
       }
@@ -210,6 +224,7 @@ export function attachLocale(face: LocaleFace | undefined): () => void {
       emit()
       return () => {
         if (typeof off === 'function') (off as () => void)()
+        host = undefined
         bound = undefined
         emit()
       }
@@ -217,6 +232,7 @@ export function attachLocale(face: LocaleFace | undefined): () => void {
       console.warn('[dsh-todo-reminder] locale 服务接入失败，退回浏览器语言:', error)
     }
   }
+  host = undefined
   bound = undefined
   englishFallback = browserPrefersEnglish()
   emit()
@@ -226,8 +242,13 @@ export function attachLocale(face: LocaleFace | undefined): () => void {
   }
 }
 
-/** 取词：优先走主界面语言；服务缺失时按浏览器语言决定是否用英文词典。 */
+/** 取词：直接按外壳当前语言二选一，不依赖词典链。 */
 export function t(key: string): string {
+  // 词典链末端永远回落到 en（外壳 fallbackChain 会追加 FALLBACK_LOCALE），
+  // 一旦当前语言缺该键就会突然冒出英文；所以中文界面直接用 key 原文。
+  if (host !== undefined && typeof host.getLocale === 'function') {
+    return /^zh/i.test(activeLanguage()) ? key : EN[key] ?? key
+  }
   if (bound !== undefined) return bound(key)
   if (englishFallback) return EN[key] ?? key
   return key
