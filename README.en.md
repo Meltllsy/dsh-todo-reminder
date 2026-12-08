@@ -50,11 +50,26 @@ These are by design, not bugs waiting to be fixed:
 | Item | Location |
 |---|---|
 | Data file | `$DSH_HOME/todo-reminder/todos.json` (todos + reminder events + settings, atomic writes) |
+| Previous version | `todos.json.bak` (written before every save, so you can roll back one step) |
+| Daily snapshot | `todo-reminder/backups/todos-YYYY-MM-DD.json` (last 7 kept, oldest pruned) |
 | Custom sound | `$DSH_HOME/todo-reminder/sound.{mp3,wav,ogg,m4a}` |
 | Read state | `GET /api/todo/state` |
 | Live push | `GET /api/todo/events` (SSE) |
 | Writes | `POST /api/todo/{add,update,delete,complete,snooze,dismiss-reminder,set-settings}` |
+| Export | `GET /api/todo/export?format=json` (importable as-is) / `?format=md` (for humans) |
+| Import | `POST /api/todo/import`, deduplicated by `id + createdAt` |
+| Calendar feed | `GET /api/todo/calendar.ics` (open + dated todos → VEVENT + VALARM) |
 | Other | `GET /api/todo/sound`, `POST /api/todo/open-dir` |
+
+The `/api/todo-reminder/*` prefix documented in the task spec is equivalent to `/api/todo/*`; both are registered.
+
+### Schema version and migrations
+
+`todos.json` carries a `schemaVersion`. An older file (no field = v1) is migrated step by step and **written back atomically**; the original is kept as `todos.json.pre-v1.bak`. A file from a newer plugin version is read compatibly and never overwritten.
+
+### Calendar subscription
+
+Add the URL `http://127.0.0.1:<port>/api/todo/calendar.ics` as a subscribed calendar (the panel's Data section has a copy button). Your system calendar refreshes and fires the alarms itself, so **reminders still land with the browser closed** — the only delivery path here that does not depend on an open page. Only open todos with a due time become events.
 
 If `todos.json` still carries `settings.attention` / `settings.ball` from the old combined plugin, this plugin ignores (and never deletes) them; [dsh-session-attention](https://github.com/Meltllsy/dsh-session-attention) reads them once as a migration seed.
 

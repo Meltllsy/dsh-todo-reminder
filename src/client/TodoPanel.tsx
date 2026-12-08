@@ -4,7 +4,8 @@
  */
 
 import { t, tp, useT } from './i18n.ts'
-import { useEffect, useSyncExternalStore, useState, type ReactElement } from 'react'
+import { useEffect, useSyncExternalStore, useState, type ChangeEvent, type ReactElement } from 'react'
+import { todoApi } from './api.ts'
 import { todoStore } from './todo-store.ts'
 import { STYLE_META } from './styles.ts'
 import { previewSound } from './sound.ts'
@@ -40,6 +41,34 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
   const dock = data?.settings.dock ?? DEFAULT_TODO_SETTINGS.dock
   const [volume, setVolume] = useState(sound.volume)
   const [previewStyle, setPreviewStyle] = useState<ReminderStyle>('info')
+  /** 导入/复制的一行反馈（空 = 不显示）。 */
+  const [dataNote, setDataNote] = useState('')
+
+  /** 读取用户选的 JSON 文件并导入；结果与失败原因都写回 dataNote。 */
+  const importFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
+    const file = event.target.files?.[0]
+    // 清空 value：同一个文件连续导入两次也要触发 change。
+    event.target.value = ''
+    if (file === undefined || file === null) return
+    try {
+      const parsed = JSON.parse(await file.text()) as unknown
+      const result = await todoApi.importTodos(parsed)
+      setDataNote(tp('已导入 {added} 条，跳过 {skipped} 条', { added: result.added, skipped: result.skipped }))
+    } catch (error) {
+      setDataNote(tp('导入失败：{error}', { error: error instanceof Error ? error.message : String(error) }))
+    }
+  }
+
+  /** 复制日历订阅地址；剪贴板不可用（非 HTTPS / 无权限）时直接把地址显示出来。 */
+  const copyIcs = async (): Promise<void> => {
+    const url = todoApi.calendarUrl()
+    try {
+      await navigator.clipboard.writeText(url)
+      setDataNote(t('ICS 地址已复制'))
+    } catch {
+      setDataNote(url)
+    }
+  }
   const [title, setTitle] = useState('')
   const [note, setNote] = useState('')
   const [dueAt, setDueAt] = useState('')
@@ -269,6 +298,34 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
       </div>
 
 
+
+      <div className="todo-settings-group">{t('💾 数据')}</div>
+      <div className="todo-settings">
+        <a className="todo-btn" href="/api/todo/export?format=json" download title="导出为 JSON：含结构版本与设置，可以原样导回">
+          ⤓ {t('导出 JSON')}
+        </a>
+        <a className="todo-btn" href="/api/todo/export?format=md" download title="导出为 Markdown：给人看或贴进笔记">
+          ⤓ {t('导出 Markdown')}
+        </a>
+        <label className="todo-btn" title="导入之前导出的 JSON；按 id + 创建时间去重，导两次也不会翻倍">
+          ⤒ {t('导入')}
+          <input
+            type="file"
+            accept="application/json,.json"
+            style={{ display: 'none' }}
+            onChange={(e) => { void importFile(e) }}
+          />
+        </label>
+        <button
+          type="button"
+          className="todo-btn"
+          onClick={() => { void copyIcs() }}
+          title="系统日历里「添加日历 → 订阅 URL」填这个地址；提醒由系统日历执行，浏览器关着也有效"
+        >
+          🔗 {t('复制 ICS 地址')}
+        </button>
+        {dataNote !== '' ? <span className="todo-settings-hint">{dataNote}</span> : null}
+      </div>
 
       {(data?.warning !== undefined || expiredReminders.length > 0) ? (
         <div className="todo-alert" role="status">

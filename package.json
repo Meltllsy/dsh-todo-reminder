@@ -1,6 +1,6 @@
 {
   "name": "dsh-todo-reminder",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "DSH 的全局个人待办：侧边栏面板 + 窗口右缘待办条 + 到期提醒（系统通知 / 自定义音效）+ 5 个 agent 工具。A global todo list and due-time reminders for DeepSeek Harness (DSH).",
   "type": "module",
   "main": "./lib/index.js",

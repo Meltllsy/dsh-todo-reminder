@@ -50,11 +50,30 @@ dsh plugin --profile desktop add link:<克隆目录>
 | 项 | 位置 |
 |---|---|
 | 数据文件 | `$DSH_HOME/todo-reminder/todos.json`（待办 + 提醒事件 + 设置，原子写） |
+| 上一版备份 | `todos.json.bak`（每次写入前自动留一份，覆盖后仍可回退一格） |
+| 每日快照 | `todo-reminder/backups/todos-YYYY-MM-DD.json`（留最近 7 份，自动淘汰） |
 | 自定义提醒音 | `$DSH_HOME/todo-reminder/sound.{mp3,wav,ogg,m4a}` |
 | 只读状态 | `GET /api/todo/state` |
 | 实时推送 | `GET /api/todo/events`（SSE） |
 | 写入 | `POST /api/todo/{add,update,delete,complete,snooze,dismiss-reminder,set-settings}` |
+| 导出 | `GET /api/todo/export?format=json`（可原样导回）/ `?format=md`（给人看） |
+| 导入 | `POST /api/todo/import`，按 `id + createdAt` 去重，导两次不会翻倍 |
+| 日历订阅 | `GET /api/todo/calendar.ics`（未完成 + 有截止时间的待办 → VEVENT + VALARM） |
 | 其他 | `GET /api/todo/sound`、`POST /api/todo/open-dir` |
+
+文档里写明的 `/api/todo-reminder/*` 前缀与上面的 `/api/todo/*` 完全等价，两套都注册。
+
+### 结构版本与迁移
+
+`todos.json` 里带 `schemaVersion`。读到旧文件（没有该字段 = v1）会先逐级迁移、再**原子写回**，
+迁移前把原件另存为 `todos.json.pre-v1.bak`；遇到比当前插件更新的版本只做兼容读取、不覆盖。
+升级路径写在 `src/store.ts` 的 `MIGRATIONS` 里，加字段时补一级即可。
+
+### 日历订阅怎么用
+
+在系统日历里「添加日历 → 订阅 URL」，填 `http://127.0.0.1:<端口>/api/todo/calendar.ics`
+（面板「数据」区有复制按钮）。订阅由系统日历自己刷新，所以**浏览器关着也能到点提醒**——
+这是本插件唯一不依赖页面打开的提醒方式。只有「未完成且设了截止时间」的待办会进日历。
 
 `todos.json` 里如果残留旧版二合一插件写的 `settings.attention` / `settings.ball`，本插件忽略不删，由 [dsh-session-attention](https://github.com/Meltllsy/dsh-session-attention) 首次启动时读走做迁移。
 

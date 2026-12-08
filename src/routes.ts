@@ -12,6 +12,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TodoService } from './service.js'
 import { todoHomeDir } from './store.js'
+import { buildCalendar } from './ics.js'
 import { isReminderStyle, type DockSettings, type PushMessage, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoPatch } from './types.js'
 
 /** webServer 路由描述（局部类型，避免 host 运行时依赖 @deepseek-ai/dsh-host-webserver）。 */
@@ -274,6 +275,38 @@ function exportRoute(service: TodoService, path: string): WebRoute {
   }
 }
 
+/**
+ * ICS 订阅：未完成 + 有截止时间的待办 → VEVENT + VALARM。
+ * 浏览器关着也照样提醒，因为提醒由订阅方（系统日历）执行。
+ */
+function icsRoute(service: TodoService, path: string): WebRoute {
+  return {
+    kind: 'exact',
+    path,
+    handler: (req: IncomingMessage, res: ServerResponse): void => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        json(res, 405, { ok: false, error: 'method-not-allowed' })
+        return
+      }
+      try {
+        const body = buildCalendar(service.state().todos)
+        res.writeHead(200, {
+          'content-type': 'text/calendar; charset=utf-8',
+          'content-length': String(Buffer.byteLength(body)),
+          'cache-control': 'no-cache',
+        })
+        if (req.method === 'HEAD') {
+          res.end()
+          return
+        }
+        res.end(body)
+      } catch (error) {
+        json(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+      }
+    },
+  }
+}
+
 /** 构建完整路由族。 */
 export function makeTodoRoutes(service: TodoService): WebRoute[] {
   return [
@@ -290,6 +323,10 @@ export function makeTodoRoutes(service: TodoService): WebRoute[] {
     // 两套前缀都挂：`/api/todo/*` 是本插件既有约定，`/api/todo-reminder/*` 是文档里写明的稳定地址。
     exportRoute(service, `${TODO_API_PREFIX}/export`),
     exportRoute(service, `${TODO_API_ALIAS}/export`),
+
+    // 日历订阅：系统日历拉一次就自己提醒，浏览器关着也有效。
+    icsRoute(service, `${TODO_API_PREFIX}/calendar.ics`),
+    icsRoute(service, `${TODO_API_ALIAS}/calendar.ics`),
 
     postRoute(`${TODO_API_PREFIX}/import`, (body) => {
       // 接受导出文件原样（{schemaVersion, todos, …}）或裸数组/裸 {todos}。

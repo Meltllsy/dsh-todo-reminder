@@ -2,6 +2,26 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)；破坏性变更以 `!` 标注。
 
+## 0.4.0 — 2026-12-08
+
+### 新增
+
+- **结构版本与迁移**：`todos.json` 现在带 `schemaVersion`（当前 `2`）。读到旧文件（没有该字段 = v1）先逐级迁移、再**原子写回**；迁移前把原件另存为 `todos.json.pre-v1.bak`。遇到比当前插件更新的版本只做兼容读取、不覆盖。升级路径集中写在 `src/store.ts` 的 `MIGRATIONS`，加字段时补一级即可。
+- **导出 / 导入**：`GET /api/todo/export?format=json|md`（JSON 可原样导回，Markdown 给人看）、`POST /api/todo/import`。导入按 `id + createdAt` 去重，同一份文件导两次不会翻倍；非法条目单独计数。面板「💾 数据」区有三个按钮 + 导入文件选择器。
+- **自动备份**：每次写入前把上一版留成 `todos.json.bak`（回退一格），每天一份 `backups/todos-YYYY-MM-DD.json`，只保留最近 7 份，自动淘汰最旧的。备份失败只告警，不影响本次写入。
+- **日历订阅**：`GET /api/todo/calendar.ics`，把「未完成 + 有截止时间」的待办导出成 VEVENT + VALARM，交给系统日历提醒——**浏览器关着也能到点响**，这是本插件第一个不依赖页面打开的送达通道。
+- `/api/todo-reminder/*` 与既有的 `/api/todo/*` 两套前缀等价，文档写哪个都能用。
+
+### 兼容性
+
+- 旧 `todos.json` 直接可读；所有写入仍是 `tmp → rename` 原子替换。
+- 没有新增任何运行时依赖（host 半依旧只有 `node:` 内置模块）。
+- `check:compat` 在 `0.2.0-rc.2` 与 `0.2.1-alpha.2` 两个夹具上仍为 **15/15**。
+
+### 自检
+
+新增四份可重跑的自检脚本：迁移 14 项、导出导入 20 项（真起 http 服务打接口）、备份 9 项、ICS 14 项，全部通过。
+
 ## 0.3.1 — 2026-12-07
 
 ### 文档

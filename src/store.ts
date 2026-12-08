@@ -6,7 +6,7 @@
  * @module dsh-todo-reminder/store
  */
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, type DockSettings, type ReminderEvent, type ReminderStyle, type SoundSettings, type TodoItem, type TodoSettings } from './types.js'
@@ -195,6 +195,13 @@ export function loadDocWithStatus(file: string = todoDataFile()): { doc: Persist
   }
 
   // 旧文件：迁移后立刻原子写回，省得每次启动都重算一遍。
+  // 迁移前把原件留一份（只留一次）：万一升级有问题，这就是回退点。
+  try {
+    const snapshot = `${file}.pre-v${from}.bak`
+    if (!existsSync(snapshot)) copyFileSync(file, snapshot)
+  } catch (error) {
+    console.warn('[dsh-todo-reminder] 迁移前留底失败（继续迁移）:', error)
+  }
   const writeFailure = saveDoc(normalized.doc, file)
   const notices = [`数据已从 v${from} 迁移到 v${SCHEMA_VERSION}`]
   if (writeFailure !== undefined) notices.push(`写回失败：${writeFailure}`)
@@ -268,12 +275,54 @@ export function saveDoc(doc: PersistedTodoDoc, file: string = todoDataFile()): s
     mkdirSync(dirname(file), { recursive: true })
     const tmp = `${file}.tmp`
     // 落盘时永远标记当前版本：迁移过或没迁移过，写出来的都是最新结构。
-    writeFileSync(tmp, JSON.stringify({ ...doc, schemaVersion: SCHEMA_VERSION }, null, 2), 'utf8')
+    const text = JSON.stringify({ ...doc, schemaVersion: SCHEMA_VERSION }, null, 2)
+    writeFileSync(tmp, text, 'utf8')
+    // 覆盖之前先留一份上一版：备份失败绝不能拖垮这次写入。
+    keepPrevious(file)
     renameSync(tmp, file)
+    keepDaily(file)
     return undefined
   } catch (error) {
     // 持久化失败不阻断内存态（提醒照常跑），但必须留痕 + 上报：静默失败等于数据悄悄丢。
     console.error('[dsh-todo-reminder] 写入失败，本次改动只在内存中:', file, error)
     return `写入待办数据失败（${describe(error)}），改动只保留在内存中。`
+  }
+}
+
+/** 每日备份保留份数。 */
+const DAILY_BACKUP_KEEP = 7
+
+/** `todos.json` → `todos.json.bak`（永远是「上一次成功写入」的内容，一键回退一格）。 */
+function keepPrevious(file: string): void {
+  try {
+    if (!existsSync(file)) return
+    copyFileSync(file, `${file}.bak`)
+  } catch (error) {
+    console.warn('[dsh-todo-reminder] 上一版备份失败（不影响本次写入）:', error)
+  }
+}
+
+/** 每天一份快照：`backups/todos-YYYY-MM-DD.json`，只留最近 7 份。 */
+function keepDaily(file: string): void {
+  try {
+    const dir = join(dirname(file), 'backups')
+    mkdirSync(dir, { recursive: true })
+    const prefix = `${basename(file, '.json')}-`
+    const date = new Date()
+    const pad = (value: number): string => String(value).padStart(2, '0')
+    const name = `${prefix}${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}.json`
+    copyFileSync(file, join(dir, name))
+
+    const snapshots = readdirSync(dir).filter((entry) => entry.startsWith(prefix) && entry.endsWith('.json')).sort()
+    // 文件名里是 ISO 日期，字符串排序即时间排序；超出的从最旧删起。
+    for (const stale of snapshots.slice(0, Math.max(0, snapshots.length - DAILY_BACKUP_KEEP))) {
+      try {
+        unlinkSync(join(dir, stale))
+      } catch (error) {
+        console.warn('[dsh-todo-reminder] 旧备份删除失败:', stale, error)
+      }
+    }
+  } catch (error) {
+    console.warn('[dsh-todo-reminder] 每日备份失败（不影响本次写入）:', error)
   }
 }

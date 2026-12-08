@@ -50,4 +50,9 @@ export const todoApi = {
     sound?: Partial<SoundSettings>
     dock?: Partial<DockSettings>
   }) => todoFetch<{ ok: boolean }>('/api/todo/set-settings', { settings }),
+  /** 导入：接受导出文件原文；按 id + createdAt 去重，imported 里带计数。 */
+  importTodos: (payload: unknown) =>
+    todoFetch<{ ok: boolean, added: number, skipped: number, invalid: number }>('/api/todo/import', payload),
+  /** 日历订阅地址（系统日历「添加日历 → 订阅 URL」）。 */
+  calendarUrl: (): string => new URL('/api/todo/calendar.ics', window.location.origin).toString(),
 }
