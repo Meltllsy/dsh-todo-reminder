@@ -43,6 +43,28 @@ class TodoStore {
   private readonly mine = new Set<string>()
   /** 正在认领中的提醒 id（防并发重复请求）。 */
   private readonly claiming = new Set<string>()
+  /** 外壳的 uiWorkspace（可选，惰性取）：有它才能从摘要跳到对应会话。 */
+  private uiWorkspace?: { openSession?: (sessionId: string) => unknown }
+
+  /** 由 apply() 注入外壳服务；缺了不影响其余功能，只是「打开会话」退化为复制 id。 */
+  attachShell(services: { uiWorkspace?: unknown }): void {
+    const candidate = services.uiWorkspace as { openSession?: unknown } | undefined
+    if (candidate !== undefined && typeof candidate?.openSession === 'function') {
+      this.uiWorkspace = candidate as { openSession?: (sessionId: string) => unknown }
+    }
+  }
+
+  /** 跳到这次执行对应的会话；uiWorkspace 不可用时返回 false（调用方给出提示）。 */
+  openRunSession(sessionId: string): boolean {
+    const open = this.uiWorkspace?.openSession
+    if (typeof open !== 'function') return false
+    try {
+      void open.call(this.uiWorkspace, sessionId)
+      return true
+    } catch {
+      return false
+    }
+  }
 
   subscribe = (listener: Listener): (() => void) => {
     this.listeners.add(listener)
@@ -177,9 +199,25 @@ class TodoStore {
     await this.refresh()
   }
 
+  /**
+   * 把待办交给 agent：host 上起会话，浏览器关着也照跑。
+   * 权限高于会话默认时先返回 `confirm-required`，由调用方确认后再带 confirmed 重试。
+   */
+  async startExec(id: string, options: { confirmed?: boolean } = {}): Promise<{ ok: boolean, error?: string }> {
+    const result = await todoApi.startExec(id, options)
+    await this.refresh()
+    return result
+  }
+
+  /** 取消一次还在跑的执行（会话内正在进行的轮次也会被中断）。 */
+  async cancelExec(runId: string): Promise<{ ok: boolean, error?: string }> {
+    const result = await todoApi.cancelExec(runId)
+    await this.refresh()
+    return result
+  }
+
   /** 完成待办；若开启「完成需确认」则先弹确认框。 */
-  async completeTodo(todo: TodoItem, reminderId?: string): Promise<void> {
-    if (todo.confirmOnComplete) {
+  async completeTodo(todo: TodoItem, reminderId?: string): Promise<void> {    if (todo.confirmOnComplete) {
       this.set({ confirming: { todo, reminderId } })
       return
     }

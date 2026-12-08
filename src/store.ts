@@ -9,16 +9,17 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
-import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, type DockSettings, type ReminderEvent, type ReminderStyle, type SoundSettings, type TodoItem, type TodoSettings } from './types.js'
+import { clampNumber, coerceExecConfig, DEFAULT_TODO_SETTINGS, isReminderStyle, MAX_RUNS_KEPT, REMINDER_STYLES, sanitizeMinutesList, type DockSettings, type ExecRun, type ExecStatus, type ReminderEvent, type ReminderStyle, type SoundSettings, type TodoItem, type TodoSettings } from './types.js'
 
 /** 当前持久化结构版本：加字段或改语义时 +1，并在 MIGRATIONS 里补一级。 */
-export const SCHEMA_VERSION = 2
+export const SCHEMA_VERSION = 3
 
 /** 持久化文档形态。 */
 export interface PersistedTodoDoc {
   schemaVersion: number
   todos: TodoItem[]
   reminders: ReminderEvent[]
+  runs: ExecRun[]
   settings: TodoSettings
 }
 
@@ -28,9 +29,11 @@ type Migration = (raw: Record<string, unknown>) => Record<string, unknown>
 /**
  * 迁移链表：键是「源版本」。
  * v1 = 没有 schemaVersion 字段的时代，数据形态与 v2 相同，只补版本号。
+ * v2 → v3 = 引入「绑定执行」（exec 配置 + 执行记录）；旧文件只是没有这些字段。
  */
 const MIGRATIONS: Record<number, Migration> = {
   1: (raw) => ({ ...raw, schemaVersion: 2 }),
+  2: (raw) => ({ ...raw, schemaVersion: 3 }),
 }
 
 
@@ -53,6 +56,7 @@ function normalizeTodo(raw: Record<string, unknown>): TodoItem | undefined {
   if (typeof raw.id !== 'string' || raw.id === '') return undefined
   if (typeof raw.title !== 'string') return undefined
   const style: ReminderStyle = isReminderStyle(raw.reminderStyle) ? raw.reminderStyle : 'info'
+  const exec = coerceExecConfig(raw.exec)
   return {
     id: raw.id,
     title: raw.title,
@@ -65,6 +69,29 @@ function normalizeTodo(raw: Record<string, unknown>): TodoItem | undefined {
     confirmOnComplete: raw.confirmOnComplete === true,
     reminded: raw.reminded === true,
     snoozedUntil: finiteNum(raw.snoozedUntil),
+    ...(exec === undefined ? {} : { exec }),
+  }
+}
+
+/** 归一化一条执行记录（历史数据，读不出来就丢，绝不伪造）。 */
+function normalizeRun(raw: Record<string, unknown>): ExecRun | undefined {
+  if (typeof raw.id !== 'string' || raw.id === '') return undefined
+  if (typeof raw.todoId !== 'string') return undefined
+  const status = raw.status
+  const allowed: ExecStatus[] = ['running', 'done', 'failed', 'cancelled']
+  const state: ExecStatus = typeof status === 'string' && (allowed as string[]).includes(status) ? status as ExecStatus : 'failed'
+  return {
+    id: raw.id,
+    todoId: raw.todoId,
+    title: typeof raw.title === 'string' ? raw.title : '',
+    key: typeof raw.key === 'string' ? raw.key : '',
+    startedAt: finiteNum(raw.startedAt) ?? Date.now(),
+    finishedAt: finiteNum(raw.finishedAt),
+    sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : undefined,
+    taskId: typeof raw.taskId === 'string' ? raw.taskId : undefined,
+    status: state,
+    summary: typeof raw.summary === 'string' ? raw.summary : undefined,
+    error: typeof raw.error === 'string' ? raw.error : undefined,
   }
 }
 
@@ -147,7 +174,7 @@ export function coerceTodos(raw: unknown): { todos: TodoItem[]; invalid: number 
 
 export function emptyDoc(): PersistedTodoDoc {
   // 深拷贝：浅拷贝会让嵌套对象与 DEFAULT_TODO_SETTINGS 共享引用，写设置将污染默认常量。
-  return { schemaVersion: SCHEMA_VERSION, todos: [], reminders: [], settings: normalizeSettings(undefined) }
+  return { schemaVersion: SCHEMA_VERSION, todos: [], reminders: [], runs: [], settings: normalizeSettings(undefined) }
 }
 
 /**
@@ -230,14 +257,19 @@ function runMigrations(raw: Record<string, unknown>, from: number): { raw: Recor
 function normalizeDoc(raw: Record<string, unknown>): { doc: PersistedTodoDoc; warning?: string } {
   const rawTodos = Array.isArray(raw.todos) ? raw.todos : []
   const rawReminders = Array.isArray(raw.reminders) ? raw.reminders : []
+  const rawRuns = Array.isArray(raw.runs) ? raw.runs : []
   const todos = rawTodos.map((t) => normalizeTodo(t as Record<string, unknown>)).filter((t): t is TodoItem => t !== undefined)
   const reminders = rawReminders.map((r) => normalizeReminder(r as Record<string, unknown>)).filter((r): r is ReminderEvent => r !== undefined)
+  const runs = rawRuns
+    .map((r) => normalizeRun(r as Record<string, unknown>))
+    .filter((r): r is ExecRun => r !== undefined)
+    .slice(-MAX_RUNS_KEPT)
 
   // 结构合法但有条目被丢弃（字段缺失 / 类型不对）：保留能读的部分，并如实报数。
   const dropped = rawTodos.length - todos.length + (rawReminders.length - reminders.length)
   const warning = dropped > 0 ? `有 ${dropped} 条记录格式异常已跳过（其余正常加载）。` : undefined
   // 内存里永远是当前版本的结构。
-  return { doc: { schemaVersion: SCHEMA_VERSION, todos, reminders, settings: normalizeSettings(raw.settings) }, ...(warning === undefined ? {} : { warning }) }
+  return { doc: { schemaVersion: SCHEMA_VERSION, todos, reminders, runs, settings: normalizeSettings(raw.settings) }, ...(warning === undefined ? {} : { warning }) }
 }
 
 /** 兼容入口：只要文档（告警由 loadDocWithStatus 提供）。 */

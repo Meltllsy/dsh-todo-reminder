@@ -10,6 +10,44 @@ export declare const REMINDER_STYLES: readonly ReminderStyle[];
 export declare function isReminderStyle(value: unknown): value is ReminderStyle;
 /** 夹紧数值到 [min,max]；非有限数回退 fallback。 */
 export declare function clampNumber(value: unknown, min: number, max: number, fallback: number): number;
+/** 执行目标：交给谁跑。session = 直接在 host 起一个真实 DSH 会话（浏览器关着也跑）。 */
+export type ExecTarget = 'session' | 'board';
+/** 执行时的权限档位（与 DSH 的 permission preset 同名）。 */
+export type ExecPermission = 'read-only' | 'workspace-write' | 'danger-full-access';
+export declare const EXEC_TARGETS: readonly ExecTarget[];
+export declare const EXEC_PERMISSIONS: readonly ExecPermission[];
+export declare function isExecTarget(value: unknown): value is ExecTarget;
+export declare function isExecPermission(value: unknown): value is ExecPermission;
+/**
+ * 一条待办的执行配置：有它 = 到期后可以「交给 agent」。
+ * `prompt` 是附加指令（待办标题会自动作为第一句）。
+ */
+export interface TodoExecConfig {
+    target: ExecTarget;
+    workspaceId?: string;
+    presetId?: string;
+    permission?: ExecPermission;
+    model?: string;
+    prompt?: string;
+}
+/** 执行状态。running 之外都是终态。 */
+export type ExecStatus = 'running' | 'done' | 'failed' | 'cancelled';
+/** 一次执行记录（历史保留最近若干条，供 Dock / 面板展示与排查）。 */
+export interface ExecRun {
+    id: string;
+    todoId: string;
+    title: string;
+    /** 幂等键：`${todoId}@${到期点}`，同一待办同一到期点只跑一次。 */
+    key: string;
+    startedAt: number;
+    finishedAt?: number;
+    sessionId?: string;
+    taskId?: string;
+    status: ExecStatus;
+    /** 成功时的一行摘要（取助手最后一条回复的末段）。 */
+    summary?: string;
+    error?: string;
+}
 /** 一条待办。 */
 export interface TodoItem {
     id: string;
@@ -27,6 +65,8 @@ export interface TodoItem {
     reminded: boolean;
     /** 稍后提醒：在此时间之前不再次触发。 */
     snoozedUntil?: number;
+    /** 绑定执行：有它就能「交给 agent」跑到完成。 */
+    exec?: TodoExecConfig;
 }
 /** 超过这个时长才被调度发现的提醒算「过期」：不再弹 toast / 不再响铃，只计数。 */
 export declare const STALE_REMINDER_MS: number;
@@ -79,6 +119,8 @@ export declare function sanitizeMinutesList(values: readonly unknown[]): number[
 export interface TodoState {
     todos: TodoItem[];
     reminders: ReminderEvent[];
+    /** 最近若干条执行记录（新的在前），给 Dock / 面板显示「运行中」与摘要。 */
+    runs: ExecRun[];
     settings: TodoSettings;
     now: number;
     /**
@@ -99,6 +141,7 @@ export interface TodoAddInput {
     dueAt?: number;
     reminderStyle?: ReminderStyle;
     confirmOnComplete?: boolean;
+    exec?: TodoExecConfig;
 }
 /** 更新待办的补丁。 */
 export interface TodoPatch {
@@ -108,4 +151,14 @@ export interface TodoPatch {
     reminderStyle?: ReminderStyle;
     confirmOnComplete?: boolean;
     done?: boolean;
+    /** `null` 表示解除绑定执行。 */
+    exec?: TodoExecConfig | null;
 }
+/** 单日执行次数上限：重复待办一到期就跑会烧额度，给个硬闸。 */
+export declare const MAX_RUNS_PER_DAY = 20;
+/** 历史执行记录保留条数。 */
+export declare const MAX_RUNS_KEPT = 50;
+/** 清洗执行配置：字段缺失 / 类型不对一律丢弃，不猜。 */
+export declare function coerceExecConfig(raw: unknown): TodoExecConfig | undefined;
+/** 执行是否「配全了」：会话目标必须至少有 workspace 或附加指令，否则跑起来也是空转。 */
+export declare function isExecConfigured(config: TodoExecConfig | undefined): boolean;

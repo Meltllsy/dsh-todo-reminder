@@ -138,6 +138,35 @@ export const EN: Record<string, string> = {
   '未解锁（在页面里点一下即可）': 'Locked (click anywhere in the page)',
   '自定义音效文件': 'Custom sound file',
   '内置合成音': 'Built-in tone',
+  // 执行闭环（0.5.0）
+  '执行中': 'Running',
+  '执行失败': 'Failed',
+  '已取消': 'Cancelled',
+  '可执行': 'Runnable',
+  '执行目标：{target}': 'Target: {target}',
+  '取消执行': 'Cancel run',
+  '打开会话': 'Open session',
+  '交给 agent': 'Hand to agent',
+  '已交给 agent，跑完会自动完成并写摘要': 'Handed to the agent; the todo completes itself with a summary when done',
+  '执行未能启动：{error}': 'Could not start the run: {error}',
+  '这次执行要的权限高于当前会话默认，确认继续？执行会消耗 API 额度。':
+    'This run needs more permission than the current session default. Continue? It consumes API quota.',
+  '会话 {id}（当前外壳不支持直接跳转）': 'Session {id} (this shell cannot jump to sessions)',
+  '交给 agent 执行': 'Run with an agent',
+  '工作区 id（可选）': 'Workspace id (optional)',
+  '预设 id（可选）': 'Preset id (optional)',
+  '附加指令（可选）': 'Extra instructions (optional)',
+  '会拼在待办标题后面一起发给 agent': 'Appended after the todo title when sent to the agent',
+  '留空用当前会话的工作区': 'Leave empty to use the current workspace',
+  'agent 预设 id，留空用外壳默认': 'Agent preset id; empty means the shell default',
+  '权限高于当前会话默认时，起跑前会再问你一次': 'If this exceeds the session default, you are asked again before it starts',
+  '执行会消耗 API 额度，单日上限 20 次；需要 DSH 0.2.2 以上。到期不会自动跑，点「交给 agent」才跑。':
+    'Runs consume API quota, max 20 per day, DSH 0.2.2+. Due time never auto-runs — press “Hand to agent”.',
+  '让 agent 现在就把这条做掉；跑完待办自动完成并写一行摘要':
+    'Let the agent do it now; the todo completes itself with a one-line summary',
+  '勾上后，这条待办可以一键交给 agent 真去做：host 上起会话，浏览器关着也跑完并回写':
+    'When checked, this todo can be handed to a real agent run (starts on the host, finishes even with the browser closed)',
+  '现在就让 agent 去做；执行会消耗 API 额度': 'Start the agent now; runs consume API quota',
 }
 
 /**

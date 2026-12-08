@@ -11,6 +11,7 @@ import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { TodoService } from './service.js'
+import type { ExecRunner } from './exec.js'
 import { todoHomeDir } from './store.js'
 import { buildCalendar } from './ics.js'
 import { isReminderStyle, type DockSettings, type PushMessage, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoPatch } from './types.js'
@@ -84,7 +85,7 @@ function getRoute(path: string, run: () => unknown): WebRoute {
   }
 }
 
-/** POST 路由封装（body 传入 run）。 */
+/** POST 路由封装（body 传入 run；run 可以返回 Promise）。 */
 function postRoute(path: string, run: (body: Record<string, unknown>) => unknown): WebRoute {
   return {
     kind: 'exact',
@@ -92,9 +93,9 @@ function postRoute(path: string, run: (body: Record<string, unknown>) => unknown
     handler: (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       if (!requireMethod(req, res, 'POST')) return Promise.resolve()
       return readJsonBody(req).then(
-        (body) => {
+        async (body) => {
           try {
-            json(res, 200, run(body))
+            json(res, 200, await run(body))
           } catch (error) {
             json(res, 400, { ok: false, error: error instanceof Error ? error.message : String(error) })
           }
@@ -308,9 +309,31 @@ function icsRoute(service: TodoService, path: string): WebRoute {
 }
 
 /** 构建完整路由族。 */
-export function makeTodoRoutes(service: TodoService): WebRoute[] {
+export function makeTodoRoutes(service: TodoService, runner?: ExecRunner): WebRoute[] {
+  /** 执行能力不可用时的统一回答：不抛错，交给前端置灰。 */
+  const unavailable = { ok: false, error: 'exec-unsupported' as const }
+
+  const execRoutes: WebRoute[] = [
+    // 起跑：服务端二次校验幂等 / 单日上限 / 危险权限。
+    ...([TODO_API_PREFIX, TODO_API_ALIAS] as const).map((prefix) => postRoute(`${prefix}/exec/start`, (body) => {
+      if (runner === undefined) return unavailable
+      const id = typeof body.id === 'string' ? body.id : ''
+      return runner.start(id, { confirmed: body.confirmed === true, force: body.force === true })
+    })),
+
+    ...([TODO_API_PREFIX, TODO_API_ALIAS] as const).map((prefix) => postRoute(`${prefix}/exec/cancel`, async (body) => {
+      if (runner === undefined) return unavailable
+      const runId = typeof body.runId === 'string' ? body.runId : ''
+      return runner.cancel(runId)
+    })),
+
+    ...([TODO_API_PREFIX, TODO_API_ALIAS] as const).map((prefix) => getRoute(`${prefix}/exec/runs`, () => ({ ok: true, runs: service.state().runs }))),
+  ]
+
   return [
     getRoute(`${TODO_API_PREFIX}/state`, () => service.state()),
+
+    ...execRoutes,
 
     sseRoute(service),
 

@@ -103,6 +103,19 @@ export const TODO_CSS = `/* --- 官方 main 座位里的页面外层（外壳只
 
 .todo-badge[data-style='danger'] { --todo-accent: var(--dsw-alias-state-error-primary); }
 
+/* 执行状态徽章：一行摘要，太长的部分省略，鼠标悬停看全文（title）。 */
+.todo-run {
+  display: inline-flex; align-items: center; gap: 6px;
+  max-width: 100%; padding: 2px 8px; border-radius: 999px;
+  font-size: 11px; border: 1px solid var(--todo-run-accent, var(--dsw-alias-border-l2));
+  color: var(--todo-run-accent, var(--dsw-alias-label-secondary));
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.todo-run[data-status='running'] { --todo-run-accent: var(--dsw-alias-state-business-primary); }
+.todo-run[data-status='done'] { --todo-run-accent: var(--dsw-alias-state-success-primary); }
+.todo-run[data-status='failed'] { --todo-run-accent: var(--dsw-alias-state-error-primary); }
+.todo-run[data-status='cancelled'] { --todo-run-accent: var(--dsw-alias-label-tertiary); }
+
 .todo-actions { display: flex; align-items: center; gap: 4px; flex: none; }
 
 .todo-btn {

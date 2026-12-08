@@ -11,6 +11,7 @@
 import { DEFAULT_TICK_MS, TodoService, type TodoServiceConfig } from './service.js'
 import { makeTodoRoutes } from './routes.js'
 import { makeTodoTools } from './tools.js'
+import { ExecRunner, type SessionControllerLike } from './exec.js'
 
 /** host 上下文最小接口（webServer / timer / tools / systemPrompt 由 cordis 注入）。 */
 export interface TodoHostContext {
@@ -25,6 +26,8 @@ export interface TodoHostContext {
   systemPrompt?: {
     section(opts: { name: string; order: number; text: string }): () => void
   }
+  /** 惰性取服务（sessionController 只在 0.2.2+ 存在，取不到就走降级）。 */
+  get?<T>(name: string): T | undefined
 }
 
 /** 稳定的 cordis 插件名（与 cordis.patch.yml insert id 一致）。 */
@@ -36,7 +39,7 @@ export const inject = ['webServer', 'timer', 'tools', 'systemPrompt']
 /**
  * 面向模型的公告（每轮都会占用上下文，所以只留必要事实：入口、工具、限制、数据位置）。
  */
-export const TODO_GUIDANCE = '本机已安装 dsh-todo-reminder（个人待办：一份全局清单，与具体会话无关）。入口：侧边栏「待办」或窗口右侧常驻 Dock；工具：todo_add / todo_list / todo_complete / todo_snooze / todo_delete。用户说「待办 / 提醒我 / 任务清单」即指本插件。限制：提醒要 GUI 开着才弹，全关期间的提醒下次打开补弹，超过 30 分钟的只计数不弹。数据在 ~/.dsh/todo-reminder/todos.json。会话的跑完 / 提问 / 审批提醒属于另一插件 dsh-session-attention。'
+export const TODO_GUIDANCE = '本机已安装 dsh-todo-reminder（个人待办：一份全局清单，与具体会话无关）。入口：侧边栏「待办」或窗口右侧常驻 Dock；工具：todo_add / todo_list / todo_complete / todo_snooze / todo_delete / todo_run / todo_exec_status / todo_cancel_exec。绑定了执行的待办可用 todo_run 交给 agent 真跑（host 上起会话，浏览器关着也跑完并回写完成 + 摘要）。用户说「待办 / 提醒我 / 任务清单」即指本插件。限制：提醒要 GUI 开着才弹，全关期间的提醒下次打开补弹，超过 30 分钟的只计数不弹；执行需 DSH 0.2.2+，单日上限 20 次并消耗 API 额度。数据在 ~/.dsh/todo-reminder/todos.json。会话的跑完 / 提问 / 审批提醒属于另一插件 dsh-session-attention。'
 
 /** 公告 section 在工具引导带的顺序。 */
 const SECTION_ORDER = 201
@@ -49,10 +52,15 @@ const SECTION_ORDER = 201
 export function apply(ctx: TodoHostContext, config: TodoServiceConfig = {}): void {
   const service = new TodoService()
   const tickMs = config.tickMs ?? DEFAULT_TICK_MS
+  // 执行器：host 服务惰性取用，老版本 DSH 上没有就整体降级（不影响其余功能）。
+  const runner = new ExecRunner({
+    service,
+    getController: () => ctx.get?.<SessionControllerLike>('sessionController'),
+  })
 
   // 路由（含 SSE 事件流）：fiber dispose 自动注销。
   ctx.effect(() => {
-    const disposers = makeTodoRoutes(service).map((route) => ctx.webServer.register(route))
+    const disposers = makeTodoRoutes(service, runner).map((route) => ctx.webServer.register(route))
     return () => {
       for (const dispose of disposers) dispose()
     }
@@ -60,7 +68,7 @@ export function apply(ctx: TodoHostContext, config: TodoServiceConfig = {}): voi
 
   // agent 工具：fiber dispose 自动注销。
   ctx.effect(() => {
-    const disposers = makeTodoTools(service).map((tool) => ctx.tools.register(tool))
+    const disposers = makeTodoTools(service, runner).map((tool) => ctx.tools.register(tool))
     return () => {
       for (const dispose of disposers) dispose()
     }

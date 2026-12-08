@@ -10,6 +10,7 @@
 import { attachLocale } from './i18n.ts'
 import { registerOverlay, registerPanel } from './panel-seat.tsx'
 import { injectStyles } from './styles.ts'
+import { todoStore } from './todo-store.ts'
 
 /** 依赖的外壳服务：官方座位（slots）+ 布局（✕ 时切回对话）。 */
 export const inject = ['slots', 'layout']
@@ -27,6 +28,9 @@ export function apply(ctx: TodoClientContext): () => void {
 
   // 文案跟随 DSH 主界面语言（locale 服务可选，缺了退回浏览器语言），随插件一起解绑。
   try { disposers.push(attachLocale((ctx as any).get?.('locale'))) } catch (error) { console.error('[dsh-todo-reminder] locale 接线失败:', error) }
+
+  // 执行摘要里「打开会话」用：uiWorkspace 可选，缺了只退化成显示会话 id（不新增内部依赖）。
+  try { todoStore.attachShell({ uiWorkspace: (ctx as any).get?.('uiWorkspace') }) } catch { }
 
   // 面板 = 外壳官方座位（sidebar.panellist 行 + main 页面），单一实现。
   // 不保留 DOM 注入回退：回退会静默接管，让人以为修好了，实际一直跑旧路径 ——

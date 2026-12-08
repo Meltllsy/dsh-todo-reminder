@@ -5,14 +5,15 @@
  * 只依赖 node: 内置模块。
  * @module dsh-todo-reminder/store
  */
-import { type ReminderEvent, type TodoItem, type TodoSettings } from './types.js';
+import { type ExecRun, type ReminderEvent, type TodoItem, type TodoSettings } from './types.js';
 /** 当前持久化结构版本：加字段或改语义时 +1，并在 MIGRATIONS 里补一级。 */
-export declare const SCHEMA_VERSION = 2;
+export declare const SCHEMA_VERSION = 3;
 /** 持久化文档形态。 */
 export interface PersistedTodoDoc {
     schemaVersion: number;
     todos: TodoItem[];
     reminders: ReminderEvent[];
+    runs: ExecRun[];
     settings: TodoSettings;
 }
 /** 持久化目录：$DSH_HOME（优先）或 ~/.dsh。 */

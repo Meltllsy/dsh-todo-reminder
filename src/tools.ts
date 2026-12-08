@@ -6,7 +6,8 @@
  */
 
 import type { TodoService } from './service.js'
-import { isReminderStyle, REMINDER_STYLES, type TodoItem, type TodoState } from './types.js'
+import type { ExecRunner } from './exec.js'
+import { isReminderStyle, REMINDER_STYLES, type ExecRun, type TodoItem, type TodoState } from './types.js'
 
 /** 手写的 registry-ready 工具定义（与 @deepseek-ai/dsh-tools 的 ToolDefinition 对齐）。 */
 export interface TodoToolDefinition {
@@ -74,7 +75,7 @@ function renderList(state: TodoState, status: 'pending' | 'done' | 'all'): strin
 }
 
 /** 构建全部工具（注册时逐个 ctx.tools.register）。 */
-export function makeTodoTools(service: TodoService): TodoToolDefinition[] {
+export function makeTodoTools(service: TodoService, runner?: ExecRunner): TodoToolDefinition[] {
   const addTool: TodoToolDefinition = {
     name: 'todo_add',
     description: '在用户的「个人待办/提醒」列表（全局，跨所有会话，持久化）中添加一条。用户说"提醒我 X 分钟后做 Y"、"加个待办"、"帮我记一下"等时使用。到期后会在 DSH 里弹提醒（切出到别的窗口也会弹系统通知）。',
@@ -197,5 +198,89 @@ export function makeTodoTools(service: TodoService): TodoToolDefinition[] {
     },
   }
 
-  return [addTool, listTool, completeTool, snoozeTool, deleteTool]
+  const runTool: TodoToolDefinition = {
+    name: 'todo_run',
+    description: '把一条「绑定了执行」的待办立刻交给 agent 去做（在 host 上起一个真实会话，浏览器关着也会跑完并回写）。只有编辑弹层里配过执行的待办能跑。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '待办 id' },
+        title: { type: 'string', description: '或按标题匹配' },
+        confirmed: { type: 'boolean', description: '该待办要求完全访问权限时必须传 true（表示用户已确认）' },
+        force: { type: 'boolean', description: '同一到期点已经跑过时强制再跑一次，默认 false' },
+      },
+      required: [],
+    },
+    output: { schema: STRING_SCHEMA, render: textRender },
+    execute: async (args) => {
+      if (runner === undefined) throw new Error('当前 DSH 版本不支持后台执行')
+      const a = asArgs(args)
+      const todo = findTodo(service, a)
+      if (todo === undefined) throw new Error('找不到该待办（请用 todo_list 查看 id 或标题）')
+      const result = await runner.start(todo.id, { confirmed: a.confirmed === true, force: a.force === true })
+      if (!result.ok) throw new Error(`${result.error}${result.message === undefined ? '' : `：${result.message}`}`)
+      return `已开始执行「${todo.title}」（run=${result.run?.id ?? '?'}，会话=${result.run?.sessionId ?? '创建中'}）；跑完会自动完成该待办。`
+    },
+  }
+
+  const execStatusTool: TodoToolDefinition = {
+    name: 'todo_exec_status',
+    description: '查看待办的执行状态与最近一次运行的摘要/错误。',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '待办 id（省略则列出最近 10 次运行）' },
+        title: { type: 'string', description: '或按标题匹配' },
+      },
+      required: [],
+    },
+    output: { schema: STRING_SCHEMA, render: textRender },
+    execute: (args) => {
+      const a = asArgs(args)
+      const todo = a.id === undefined && a.title === undefined ? undefined : findTodo(service, a)
+      const runs = todo === undefined ? service.state().runs.slice(-10) : service.runsFor(todo.id).slice(0, 10)
+      if (runs.length === 0) return '（没有执行记录）'
+      return runs.map(renderRun).join('\n')
+    },
+  }
+
+  const cancelExecTool: TodoToolDefinition = {
+    name: 'todo_cancel_exec',
+    description: '取消一次正在执行的待办（同时取消 host 上的会话）；待办保持未完成。',
+    parameters: {
+      type: 'object',
+      properties: {
+        runId: { type: 'string', description: '运行 id（todo_exec_status 返回）' },
+        id: { type: 'string', description: '或按待办 id 取消它最近一次运行' },
+        title: { type: 'string', description: '或按标题匹配' },
+      },
+      required: [],
+    },
+    output: { schema: STRING_SCHEMA, render: textRender },
+    execute: async (args) => {
+      if (runner === undefined) throw new Error('当前 DSH 版本不支持后台执行')
+      const a = asArgs(args)
+      let runId = typeof a.runId === 'string' ? a.runId : ''
+      if (runId === '') {
+        const todo = findTodo(service, a)
+        if (todo === undefined) throw new Error('找不到该待办')
+        const running = service.runsFor(todo.id).find((r) => r.status === 'running')
+        if (running === undefined) throw new Error('该待办没有正在执行的运行')
+        runId = running.id
+      }
+      const result = await runner.cancel(runId)
+      if (!result.ok) throw new Error(result.error ?? '取消失败')
+      return `已取消运行 ${runId}`
+    },
+  }
+
+  return [addTool, listTool, completeTool, snoozeTool, deleteTool, runTool, execStatusTool, cancelExecTool]
+}
+
+/** 一行运行摘要。 */
+function renderRun(run: ExecRun): string {
+  const when = fmtTime(run.startedAt)
+  const cost = run.finishedAt === undefined ? '' : ` 用时 ${Math.round((run.finishedAt - run.startedAt) / 1000)}s`
+  const tail = run.summary !== undefined ? ` — ${run.summary}` : run.error !== undefined ? ` — ${run.error}` : ''
+  return `· ${when} ${run.status}${cost}「${run.title}」${tail}`
 }

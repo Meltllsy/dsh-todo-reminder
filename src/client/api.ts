@@ -3,7 +3,7 @@
  * @module dsh-todo-reminder/client/api
  */
 
-import type { DockSettings, ReminderStyle, SoundSettings, TodoState } from '../types.ts'
+import type { DockSettings, ExecRun, ReminderStyle, SoundSettings, TodoExecConfig, TodoState } from '../types.ts'
 
 async function todoFetch<T>(path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, body === undefined
@@ -25,6 +25,8 @@ export interface TodoAddPayload {
   dueAt?: number
   reminderStyle: ReminderStyle
   confirmOnComplete: boolean
+  /** 绑上就给这条待办开「交给 agent 执行」。 */
+  exec?: TodoExecConfig
 }
 
 export const todoApi = {
@@ -55,4 +57,11 @@ export const todoApi = {
     todoFetch<{ ok: boolean, added: number, skipped: number, invalid: number }>('/api/todo/import', payload),
   /** 日历订阅地址（系统日历「添加日历 → 订阅 URL」）。 */
   calendarUrl: (): string => new URL('/api/todo/calendar.ics', window.location.origin).toString(),
+  /** 交给 agent 执行：host 上起会话并回写结果（浏览器关着也照跑）。 */
+  startExec: (id: string, options: { confirmed?: boolean } = {}) =>
+    todoFetch<{ ok: boolean, error?: string, run?: ExecRun }>('/api/todo/exec/start', { id, confirmed: options.confirmed }),
+  cancelExec: (runId: string) =>
+    todoFetch<{ ok: boolean, error?: string, run?: ExecRun }>('/api/todo/exec/cancel', { runId }),
+  execRuns: (id?: string) =>
+    todoFetch<{ ok: boolean, runs: ExecRun[] }>('/api/todo/exec/runs' + (id === undefined ? '' : '?id=' + encodeURIComponent(id))),
 }

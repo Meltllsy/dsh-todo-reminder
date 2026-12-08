@@ -4,7 +4,7 @@
  * 本地 store/types，因此 host 半 tsc 产物自包含、任何装配路径都能加载。
  * @module dsh-todo-reminder/service
  */
-import { type DockSettings, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoItem, type TodoPatch, type TodoSettings, type TodoState } from './types.js';
+import { type DockSettings, type ExecRun, type ExecStatus, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoItem, type TodoPatch, type TodoSettings, type TodoState } from './types.js';
 export interface TodoServiceConfig {
     /** 调度 tick 间隔（ms）。 */
     tickMs?: number;
@@ -83,6 +83,28 @@ export declare class TodoService {
         skipped: number;
         invalid: number;
     };
+    /** 按 id 取一条待办（执行器用）。 */
+    getTodo(id: string): TodoItem | undefined;
+    /** 今天（本地日）已经起跑的次数 —— 单日上限的计数口径。 */
+    runsToday(now?: number): number;
+    /** 同一幂等键是否已经跑过（running 或终态都算，绝不重复起跑）。 */
+    findRunByKey(key: string): ExecRun | undefined;
+    /** 某条待办的执行记录（新的在前）。 */
+    runsFor(todoId: string): ExecRun[];
+    /** 登记一次起跑：先占住幂等键，再真正建会话。 */
+    beginRun(input: {
+        todoId: string;
+        title: string;
+        key: string;
+    }): ExecRun;
+    /** 会话建好后回填 sessionId（前端据此跳转）。 */
+    attachRunSession(runId: string, sessionId: string): void;
+    /** 收尾：写终态 + 摘要/错误。已经是终态的运行不再改动（取消是粘性的）。 */
+    finishRun(runId: string, patch: {
+        status: ExecStatus;
+        summary?: string;
+        error?: string;
+    }): ExecRun | null;
     private clearRemindersFor;
     private flush;
     private notify;

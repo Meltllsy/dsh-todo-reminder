@@ -5,6 +5,7 @@
  * @module dsh-todo-reminder/tools
  */
 import type { TodoService } from './service.js';
+import type { ExecRunner } from './exec.js';
 /** 手写的 registry-ready 工具定义（与 @deepseek-ai/dsh-tools 的 ToolDefinition 对齐）。 */
 export interface TodoToolDefinition {
     name: string;
@@ -20,4 +21,4 @@ export interface TodoToolDefinition {
     execute(args: Record<string, unknown>): Promise<unknown> | unknown;
 }
 /** 构建全部工具（注册时逐个 ctx.tools.register）。 */
-export declare function makeTodoTools(service: TodoService): TodoToolDefinition[];
+export declare function makeTodoTools(service: TodoService, runner?: ExecRunner): TodoToolDefinition[];

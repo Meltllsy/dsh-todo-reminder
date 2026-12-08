@@ -9,7 +9,15 @@ import { todoApi } from './api.ts'
 import { todoStore } from './todo-store.ts'
 import { STYLE_META } from './styles.ts'
 import { previewSound } from './sound.ts'
-import { DEFAULT_TODO_SETTINGS, REMINDER_STYLES, type ReminderStyle, type TodoItem } from '../types.ts'
+import { DEFAULT_TODO_SETTINGS, EXEC_PERMISSIONS, REMINDER_STYLES, type ExecPermission, type ExecStatus, type ReminderStyle, type TodoItem } from '../types.ts'
+
+/** 执行状态 → 文案 key（渲染时再过一遍 t()，切语言能跟着变）。 */
+const RUN_STATUS_TEXT: Record<ExecStatus, string> = {
+  running: '执行中',
+  done: '已完成',
+  failed: '执行失败',
+  cancelled: '已取消',
+}
 
 /** 把 datetime-local 字符串转 epoch ms（无效返回 undefined）。 */
 function toEpoch(value: string): number | undefined {
@@ -47,6 +55,13 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
   const [previewStyle, setPreviewStyle] = useState<ReminderStyle>('info')
   /** 导入/复制的一行反馈（空 = 不显示）。 */
   const [dataNote, setDataNote] = useState('')
+  /** 执行相关的表单态：勾上「交给 agent 执行」才把 exec 配置一起提交。 */
+  const [execOn, setExecOn] = useState(false)
+  const [execWs, setExecWs] = useState('')
+  const [execPreset, setExecPreset] = useState('')
+  const [execPerm, setExecPerm] = useState<ExecPermission>('workspace-write')
+  const [execPrompt, setExecPrompt] = useState('')
+  const runs = data?.runs ?? []
 
   /** 读取用户选的 JSON 文件并导入；结果与失败原因都写回 dataNote。 */
   const importFile = async (event: ChangeEvent<HTMLInputElement>): Promise<void> => {
@@ -137,19 +152,60 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
         dueAt: toEpoch(dueAt),
         reminderStyle: style,
         confirmOnComplete: confirm,
+        exec: execOn
+          ? {
+              target: 'session',
+              workspaceId: execWs.trim() === '' ? undefined : execWs.trim(),
+              presetId: execPreset.trim() === '' ? undefined : execPreset.trim(),
+              permission: execPerm,
+              prompt: execPrompt.trim() === '' ? undefined : execPrompt.trim(),
+            }
+          : undefined,
       })
       setTitle('')
       setNote('')
       setDueAt('')
       setStyle('info')
       setConfirm(false)
+      setExecOn(false)
+      setExecWs('')
+      setExecPreset('')
+      setExecPrompt('')
     } finally {
       setBusy(false)
     }
   }
 
+  /** 交给 agent：权限高于会话默认时先确认一次，再带 confirmed 重试。 */
+  const runExec = async (id: string): Promise<void> => {
+    const first = await todoStore.startExec(id)
+    if (first.ok) {
+      setDataNote(t('已交给 agent，跑完会自动完成并写摘要'))
+      return
+    }
+    if (first.error === 'confirm-required') {
+      if (!window.confirm(t('这次执行要的权限高于当前会话默认，确认继续？执行会消耗 API 额度。'))) return
+      const second = await todoStore.startExec(id, { confirmed: true })
+      setDataNote(second.ok
+        ? t('已交给 agent，跑完会自动完成并写摘要')
+        : tp('执行未能启动：{error}', { error: second.error ?? '' }))
+      return
+    }
+    setDataNote(tp('执行未能启动：{error}', { error: first.error ?? '' }))
+  }
+
+  /** 跳到这次执行的会话；外壳没给 uiWorkspace 时退化成把 id 显示出来。 */
+  const openRunSession = (sessionId: string): void => {
+    if (!todoStore.openRunSession(sessionId)) {
+      setDataNote(tp('会话 {id}（当前外壳不支持直接跳转）', { id: sessionId }))
+    }
+  }
+
   const renderItem = (todo: TodoItem): ReactElement => {
     const meta = STYLE_META[todo.reminderStyle]
+    const lastRun = runs.find((r) => r.todoId === todo.id)
+    // 提前取成 const：闭包里只有 const 的窄化能被 TS 保住。
+    const runSessionId = lastRun?.sessionId
     return (
       <div key={todo.id} className="todo-item" data-done={todo.done ? 'true' : undefined}>
         <div className="todo-item-main">
@@ -164,9 +220,27 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
               <span className="todo-badge" data-style={todo.reminderStyle}>{meta.icon} {t(meta.label)}</span>
             )}
             {todo.confirmOnComplete ? <span>{t('完成需确认')}</span> : null}
+            {todo.exec !== undefined ? <span title={tp('执行目标：{target}', { target: todo.exec.target })}>🤖 {t('可执行')}</span> : null}
+            {lastRun !== undefined ? (
+              <span className="todo-run" data-status={lastRun.status} title={lastRun.error ?? lastRun.summary ?? ''}>
+                {RUN_STATUS_TEXT[lastRun.status] !== undefined ? t(RUN_STATUS_TEXT[lastRun.status]) : lastRun.status}
+                {lastRun.status === 'done' && lastRun.summary !== undefined ? ' · ' + lastRun.summary : ''}
+                {lastRun.status === 'failed' && lastRun.error !== undefined ? ' · ' + lastRun.error : ''}
+                {lastRun.status === 'running' ? (
+                  <button type="button" className="todo-btn" onClick={() => void todoStore.cancelExec(lastRun.id)}>{t('取消执行')}</button>
+                ) : runSessionId !== undefined ? (
+                  <button type="button" className="todo-btn" onClick={() => openRunSession(runSessionId)}>{t('打开会话')}</button>
+                ) : null}
+              </span>
+            ) : null}
           </div>
         </div>
         <div className="todo-actions">
+          {!todo.done && todo.exec !== undefined ? (
+            <button type="button" className="todo-btn" title={t("现在就让 agent 去做；执行会消耗 API 额度")} onClick={() => void runExec(todo.id)}>
+              ▶ {t('交给 agent')}
+            </button>
+          ) : null}
           {!todo.done ? (
             <button type="button" className="todo-btn primary" onClick={() => void todoStore.completeTodo(todo)}>
               {t('完成')}
@@ -381,6 +455,52 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
             {t('完成需确认')}
           </label>
         </div>
+        <div className="todo-form-row">
+          <label className="todo-check" title={t("勾上后，这条待办可以一键交给 agent 真去做：host 上起会话，浏览器关着也跑完并回写")}>
+            <input type="checkbox" checked={execOn} onChange={(e) => setExecOn(e.target.checked)} />
+            🤖 {t('交给 agent 执行')}
+          </label>
+          {execOn ? (
+            <>
+              <input
+                className="todo-input"
+                placeholder={t('工作区 id（可选）')}
+                value={execWs}
+                style={{ flex: '0 1 180px' }}
+                onChange={(e) => setExecWs(e.target.value)}
+                title={t("留空用当前会话的工作区")}
+              />
+              <input
+                className="todo-input"
+                placeholder={t('预设 id（可选）')}
+                value={execPreset}
+                style={{ flex: '0 1 140px' }}
+                onChange={(e) => setExecPreset(e.target.value)}
+                title={t("agent 预设 id，留空用外壳默认")}
+              />
+              <select
+                className="todo-select"
+                value={execPerm}
+                onChange={(e) => setExecPerm(e.target.value as ExecPermission)}
+                title={t("权限高于当前会话默认时，起跑前会再问你一次")}
+              >
+                {EXEC_PERMISSIONS.map((p) => <option key={p} value={p}>{p}</option>)}
+              </select>
+              <input
+                className="todo-input"
+                placeholder={t('附加指令（可选）')}
+                value={execPrompt}
+                onChange={(e) => setExecPrompt(e.target.value)}
+                title={t("会拼在待办标题后面一起发给 agent")}
+              />
+            </>
+          ) : null}
+        </div>
+        {execOn ? (
+          <div className="todo-settings-hint">
+            {t('执行会消耗 API 额度，单日上限 20 次；需要 DSH 0.2.2 以上。到期不会自动跑，点「交给 agent」才跑。')}
+          </div>
+        ) : null}
       </div>
 
       <div className="todo-list">

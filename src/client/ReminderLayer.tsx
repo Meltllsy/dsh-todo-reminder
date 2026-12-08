@@ -22,6 +22,18 @@ function formatTime(ms: number): string {
 
 function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; snoozeMinutes: number[] }): ReactElement {
   const meta = STYLE_META[reminder.style]
+  // 只有绑定了执行的待办才显示第四个按钮（没绑的不给假按钮）。
+  const todo = todoStore.getSnapshot().data?.todos.find((t) => t.id === reminder.todoId)
+  const canExec = todo?.exec !== undefined
+  const handOff = async (): Promise<void> => {
+    const id = reminder.todoId
+    const first = await todoStore.startExec(id)
+    if (first.ok) return
+    if (first.error === 'confirm-required') {
+      if (!window.confirm(t('这次执行要的权限高于当前会话默认，确认继续？执行会消耗 API 额度。'))) return
+      await todoStore.startExec(id, { confirmed: true })
+    }
+  }
   return (
     <div className="todo-toast" data-style={reminder.style} key={reminder.id}>
       <div className="todo-toast-head">
@@ -34,13 +46,23 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
           type="button"
           className="todo-btn primary"
           onClick={() => {
-            const todo = todoStore.getSnapshot().data?.todos.find((t) => t.id === reminder.todoId)
-            if (todo !== undefined) void todoStore.completeTodo(todo, reminder.id)
+            const target = todoStore.getSnapshot().data?.todos.find((t) => t.id === reminder.todoId)
+            if (target !== undefined) void todoStore.completeTodo(target, reminder.id)
             else void todoStore.dismissReminder(reminder.id)
           }}
         >
           {t('完成')}
         </button>
+        {canExec ? (
+          <button
+            type="button"
+            className="todo-btn"
+            title={t("让 agent 现在就把这条做掉；跑完待办自动完成并写一行摘要")}
+            onClick={() => { void handOff() }}
+          >
+            🤖 {t('交给 agent')}
+          </button>
+        ) : null}
         {snoozeMinutes.map((minutes) => (
           <button
             type="button"

@@ -7,7 +7,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { coerceTodos, loadDocWithStatus, saveDoc, todoDataFile, type PersistedTodoDoc } from './store.js'
-import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, STALE_REMINDER_MS, type DockSettings, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoItem, type TodoPatch, type TodoSettings, type TodoState } from './types.js'
+import { clampNumber, coerceExecConfig, DEFAULT_TODO_SETTINGS, isReminderStyle, MAX_RUNS_KEPT, MAX_RUNS_PER_DAY, REMINDER_STYLES, sanitizeMinutesList, STALE_REMINDER_MS, type DockSettings, type ExecRun, type ExecStatus, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoItem, type TodoPatch, type TodoSettings, type TodoState } from './types.js'
 
 export interface TodoServiceConfig {
   /** 调度 tick 间隔（ms）。 */
@@ -60,6 +60,7 @@ export class TodoService {
     return {
       todos: this.doc.todos.map((t) => ({ ...t })),
       reminders: this.doc.reminders.map((r) => ({ ...r })),
+      runs: this.doc.runs.map((r) => ({ ...r })),
       settings: this.settings(),
       now: Date.now(),
       ...(warning === '' ? {} : { warning }),
@@ -80,6 +81,7 @@ export class TodoService {
       reminderStyle: isReminderStyle(input.reminderStyle) ? input.reminderStyle : 'info',
       confirmOnComplete: input.confirmOnComplete === true,
       reminded: false,
+      ...(input.exec === undefined ? {} : { exec: input.exec }),
     }
     this.doc.todos.unshift(todo)
     this.flush()
@@ -105,6 +107,12 @@ export class TodoService {
     }
     if (isReminderStyle(patch.reminderStyle)) todo.reminderStyle = patch.reminderStyle
     if (typeof patch.confirmOnComplete === 'boolean') todo.confirmOnComplete = patch.confirmOnComplete
+    // exec：显式 null = 解除绑定；对象 = 覆盖；缺省键 = 不动。
+    if ('exec' in patch) {
+      const next = patch.exec === null ? undefined : coerceExecConfig(patch.exec)
+      if (next === undefined) delete todo.exec
+      else todo.exec = next
+    }
     if (typeof patch.done === 'boolean') {
       todo.done = patch.done
       todo.completedAt = patch.done ? Date.now() : undefined
@@ -305,6 +313,72 @@ export class TodoService {
       this.flush()
     }
     return { added: fresh.length, skipped, invalid }
+  }
+
+  // ── 执行闭环：待办交给 agent 跑，跑完回写 ────────────────────────────
+
+  /** 按 id 取一条待办（执行器用）。 */
+  getTodo(id: string): TodoItem | undefined {
+    const todo = this.doc.todos.find((t) => t.id === id)
+    return todo === undefined ? undefined : { ...todo }
+  }
+
+  /** 今天（本地日）已经起跑的次数 —— 单日上限的计数口径。 */
+  runsToday(now: number = Date.now()): number {
+    const start = new Date(now)
+    start.setHours(0, 0, 0, 0)
+    const from = start.getTime()
+    return this.doc.runs.filter((run) => run.startedAt >= from).length
+  }
+
+  /** 同一幂等键是否已经跑过（running 或终态都算，绝不重复起跑）。 */
+  findRunByKey(key: string): ExecRun | undefined {
+    const run = this.doc.runs.find((r) => r.key === key)
+    return run === undefined ? undefined : { ...run }
+  }
+
+  /** 某条待办的执行记录（新的在前）。 */
+  runsFor(todoId: string): ExecRun[] {
+    return this.doc.runs.filter((r) => r.todoId === todoId).map((r) => ({ ...r })).reverse()
+  }
+
+  /** 登记一次起跑：先占住幂等键，再真正建会话。 */
+  beginRun(input: { todoId: string; title: string; key: string }): ExecRun {
+    const run: ExecRun = {
+      id: randomUUID(),
+      todoId: input.todoId,
+      title: input.title,
+      key: input.key,
+      startedAt: Date.now(),
+      status: 'running',
+    }
+    this.doc.runs.push(run)
+    // 只留最近 MAX_RUNS_KEPT 条：历史是给排查用的，不是账本。
+    if (this.doc.runs.length > MAX_RUNS_KEPT) this.doc.runs = this.doc.runs.slice(-MAX_RUNS_KEPT)
+    this.flush()
+    return { ...run }
+  }
+
+  /** 会话建好后回填 sessionId（前端据此跳转）。 */
+  attachRunSession(runId: string, sessionId: string): void {
+    const run = this.doc.runs.find((r) => r.id === runId)
+    if (run === undefined) return
+    run.sessionId = sessionId
+    this.flush()
+  }
+
+  /** 收尾：写终态 + 摘要/错误。已经是终态的运行不再改动（取消是粘性的）。 */
+  finishRun(runId: string, patch: { status: ExecStatus; summary?: string; error?: string }): ExecRun | null {
+    const run = this.doc.runs.find((r) => r.id === runId)
+    if (run === undefined) return null
+    // 取消 / 已结算的运行：后台的 awaitCompletion 可能晚一步回来，绝不能把它翻回去。
+    if (run.status !== 'running') return { ...run }
+    run.status = patch.status
+    run.finishedAt = Date.now()
+    if (patch.summary !== undefined) run.summary = patch.summary
+    if (patch.error !== undefined) run.error = patch.error
+    this.flush()
+    return { ...run }
   }
 
   private clearRemindersFor(todoId: string): void {
