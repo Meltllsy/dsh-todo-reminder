@@ -7,7 +7,7 @@
 
 import type { TodoService } from './service.js'
 import type { ExecRunner } from './exec.js'
-import { isReminderStyle, REMINDER_STYLES, type ExecRun, type TodoItem, type TodoState } from './types.js'
+import { coerceExecConfig, EXEC_PERMISSIONS, EXEC_TARGETS, isReminderStyle, REMINDER_STYLES, type ExecRun, type TodoItem, type TodoState } from './types.js'
 
 /** 手写的 registry-ready 工具定义（与 @deepseek-ai/dsh-tools 的 ToolDefinition 对齐）。 */
 export interface TodoToolDefinition {
@@ -92,6 +92,18 @@ export function makeTodoTools(service: TodoService, runner?: ExecRunner): TodoTo
           description: '提醒样式：info 提醒 / success 纪念 / warning 注意 / danger 紧急，默认 info',
         },
         confirmOnComplete: { type: 'boolean', description: '完成前是否需要用户确认，默认 false' },
+        exec: {
+          type: 'object',
+          description: '（可选）给这条待办绑一个 agent 执行：绑上后可以用 todo_run 让它真去做。不给就不绑。',
+          properties: {
+            target: { type: 'string', enum: [...EXEC_TARGETS], description: "执行目标，目前只有 'session'（host 上起会话）" },
+            workspaceId: { type: 'string', description: '工作区 id（可选，留空用外壳默认）' },
+            presetId: { type: 'string', description: 'agent 预设 id（可选）' },
+            permission: { type: 'string', enum: [...EXEC_PERMISSIONS], description: "执行权限；默认 workspace-write，'danger-full-access' 需要用户确认" },
+            model: { type: 'string', description: '模型（可选，provider/model）' },
+            prompt: { type: 'string', description: '附加指令（会拼在待办标题后面一起发给 agent）' },
+          },
+        },
       },
       required: ['title'],
     },
@@ -109,9 +121,11 @@ export function makeTodoTools(service: TodoService, runner?: ExecRunner): TodoTo
         dueAt: effectiveDueAt,
         reminderStyle: isReminderStyle(a.reminderStyle) ? a.reminderStyle : 'info',
         confirmOnComplete: a.confirmOnComplete === true,
+        exec: coerceExecConfig(a.exec),
       })
       const tail = todo.dueAt !== undefined ? `，将在 ${fmtTime(todo.dueAt)} 提醒（样式 ${todo.reminderStyle}）` : '（未设提醒时间，仅记入待办）'
-      return `已添加待办「${todo.title}」${tail}`
+      const canRun = todo.exec !== undefined ? '；已绑定执行，可以 todo_run 让它现在就跑' : ''
+      return `已添加待办「${todo.title}」${tail}${canRun}`
     },
   }
 

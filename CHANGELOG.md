@@ -11,6 +11,7 @@
 - **状态可见**：待办行显示执行徽章（执行中 / 已完成 / 执行失败 / 已取消）；完成显示摘要，失败显示原因；执行中可以就地取消；超过 5 分钟的会话可以「打开会话」跳过去（外壳没暴露 `uiWorkspace` 时退化成显示会话 id）。
 - **工具 8 个**：新增 `todo_run`（现在就跑）、`todo_exec_status`（看最近运行）、`todo_cancel_exec`（取消）。前 5 个不变。
 - **路由**：`POST /api/todo/exec/start`、`POST /api/todo/exec/cancel`、`GET /api/todo/exec/runs?id=`（`/api/todo-reminder` 前缀等价）。
+- **建待办时就能绑执行**：`POST /api/todo/add` 与 `/api/todo/update` 现在接受 `exec` 字段（`update` 传 `null` 表示取消绑定），`todo_add` 工具也新增 `exec` 参数 —— 脚本和 agent 都能一条命令建「到点提醒并且我来做」的待办。
 
 ### 变更
 

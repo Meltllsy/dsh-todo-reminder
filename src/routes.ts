@@ -14,7 +14,7 @@ import type { TodoService } from './service.js'
 import type { ExecRunner } from './exec.js'
 import { todoHomeDir } from './store.js'
 import { buildCalendar } from './ics.js'
-import { isReminderStyle, type DockSettings, type PushMessage, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoPatch } from './types.js'
+import { coerceExecConfig, isReminderStyle, type DockSettings, type PushMessage, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoPatch } from './types.js'
 
 /** webServer 路由描述（局部类型，避免 host 运行时依赖 @deepseek-ai/dsh-host-webserver）。 */
 export interface WebRoute {
@@ -371,6 +371,8 @@ export function makeTodoRoutes(service: TodoService, runner?: ExecRunner): WebRo
         dueAt: num(body.dueAt),
         reminderStyle: isReminderStyle(body.reminderStyle) ? body.reminderStyle : 'info',
         confirmOnComplete: body.confirmOnComplete === true,
+        // 带 exec 就能"建一条并绑好执行"，工具和脚本都走这里。
+        exec: coerceExecConfig(body.exec),
       }
       return { ok: true, todo: service.add(input) }
     }),
@@ -386,6 +388,8 @@ export function makeTodoRoutes(service: TodoService, runner?: ExecRunner): WebRo
       if (isReminderStyle(raw.reminderStyle)) patch.reminderStyle = raw.reminderStyle
       if (typeof raw.confirmOnComplete === 'boolean') patch.confirmOnComplete = raw.confirmOnComplete
       if (typeof raw.done === 'boolean') patch.done = raw.done
+      // null 表示"取消执行绑定"，对象表示"改绑定"，缺省表示"不动"。
+      if ('exec' in raw) patch.exec = raw.exec === null ? null : coerceExecConfig(raw.exec)
       const todo = service.update(id, patch)
       return todo === null ? { ok: false, error: 'not-found' } : { ok: true, todo }
     }),
