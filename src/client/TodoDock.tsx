@@ -121,6 +121,8 @@ export function TodoDock(): ReactElement | null {
   const dock = data?.settings.dock ?? DEFAULT_TODO_SETTINGS.dock
   const snoozeMinutes = data?.settings.snoozeMinutes ?? DEFAULT_TODO_SETTINGS.snoozeMinutes
   const reminders: ReminderEvent[] = data?.reminders ?? []
+  /** 正在被 agent 执行的条数：收起/展开两态都要看得见，否则点完「交给 agent」像什么都没发生。 */
+  const running = (data?.runs ?? []).filter((run) => run.status === 'running').length
 
   const pending: TodoItem[] = (data?.todos ?? []).filter((t) => !t.done)
   const sorted = [...pending].sort((a, b) => {
@@ -314,7 +316,7 @@ export function TodoDock(): ReactElement | null {
           }
         }}
       >
-        <span className="todo-dock-icon" style={{ flex: 'none' }}>{overdue ? '⏰' : '📋'}</span>
+        <span className="todo-dock-icon" style={{ flex: 'none' }}>{running > 0 ? '🤖' : overdue ? '⏰' : '📋'}</span>
         {next?.dueAt !== undefined ? (
           <span className="todo-dock-time" style={{ flex: 'none' }} data-overdue={next.dueAt <= now ? 'true' : undefined}>
             {shortTime(next.dueAt, now)}
@@ -347,8 +349,11 @@ export function TodoDock(): ReactElement | null {
         onPointerCancel={onPointerCancel}
         title={t('拖动可上下移动')}
       >
-        <span className="todo-dock-icon">{overdue ? '⏰' : '📋'}</span>
+        <span className="todo-dock-icon">{running > 0 ? '🤖' : overdue ? '⏰' : '📋'}</span>
         <h3 className="todo-dock-title">{t('待办')} {pending.length > 0 ? `(${pending.length})` : ''}</h3>
+        {running > 0 ? (
+          <span className="todo-dock-run" title={tp('{n} 条正在由 agent 执行', { n: running })}>🤖 {running}</span>
+        ) : null}
         <button type="button" className="todo-btn todo-dock-mini" title={t('收起到边缘')} aria-label={t('收起')} onClick={() => toggleCollapsed(true)}>
           ›
         </button>

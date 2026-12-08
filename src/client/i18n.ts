@@ -147,6 +147,7 @@ export const EN: Record<string, string> = {
   '取消执行': 'Cancel run',
   '打开会话': 'Open session',
   '交给 agent': 'Hand to agent',
+  '{n} 条正在由 agent 执行': '{n} running with an agent',
   '已交给 agent，跑完会自动完成并写摘要': 'Handed to the agent; the todo completes itself with a summary when done',
   '执行未能启动：{error}': 'Could not start the run: {error}',
   '这次执行要的权限高于当前会话默认，确认继续？执行会消耗 API 额度。':

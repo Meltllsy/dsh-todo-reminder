@@ -182,6 +182,9 @@ export const TODO_CSS = `/* --- 官方 main 座位里的页面外层（外壳只
 
 .todo-toast-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
+/* 点完「交给 agent」后的就地状态行：占满左侧，右边只留一个「关闭」。 */
+.todo-toast-note { flex: 1; min-width: 0; font-size: 12px; color: var(--todo-accent, var(--dsw-alias-label-secondary)); }
+
 @keyframes todo-toast-in { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
 
 @keyframes todo-toast-pulse { 0%,100% { box-shadow: var(--dsw-shadow-lv3); } 50% { box-shadow: 0 0 0 3px var(--todo-accent, transparent); } }
@@ -285,6 +288,7 @@ export const TODO_CSS = `/* --- 官方 main 座位里的页面外层（外壳只
 .todo-dock-head:active { cursor: grabbing; }
 
 .todo-dock-title { margin: 0; flex: 1; font-size: 14px; font-weight: 700; }
+.todo-dock-run { flex: none; font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 999px; color: var(--todo-accent, currentColor); background: color-mix(in srgb, var(--todo-accent, currentColor) 16%, transparent); }
 
 .todo-dock-add { display: flex; gap: 6px; }
 

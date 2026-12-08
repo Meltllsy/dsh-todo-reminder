@@ -7,7 +7,7 @@
  */
 
 import { t, tp, useT } from './i18n.ts'
-import { useEffect, useSyncExternalStore, type ReactElement } from 'react'
+import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { todoStore } from './todo-store.ts'
 import { STYLE_META } from './styles.ts'
 import { TodoDock } from './TodoDock.tsx'
@@ -25,13 +25,19 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
   // 只有绑定了执行的待办才显示第四个按钮（没绑的不给假按钮）。
   const todo = todoStore.getSnapshot().data?.todos.find((t) => t.id === reminder.todoId)
   const canExec = todo?.exec !== undefined
+  /** 点完「交给 agent」这颗 toast 就地变成「在执行」态：不然按钮一按毫无变化，像没生效。 */
+  const [handedOff, setHandedOff] = useState(false)
   const handOff = async (): Promise<void> => {
     const id = reminder.todoId
     const first = await todoStore.startExec(id)
-    if (first.ok) return
+    if (first.ok) {
+      setHandedOff(true)
+      return
+    }
     if (first.error === 'confirm-required') {
       if (!window.confirm(t('这次执行要的权限高于当前会话默认，确认继续？执行会消耗 API 额度。'))) return
-      await todoStore.startExec(id, { confirmed: true })
+      const second = await todoStore.startExec(id, { confirmed: true })
+      if (second.ok) setHandedOff(true)
     }
   }
   return (
@@ -42,40 +48,51 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
         <span className="todo-toast-sub">{formatTime(reminder.firedAt)}</span>
       </div>
       <div className="todo-toast-actions">
-        <button
-          type="button"
-          className="todo-btn primary"
-          onClick={() => {
-            const target = todoStore.getSnapshot().data?.todos.find((t) => t.id === reminder.todoId)
-            if (target !== undefined) void todoStore.completeTodo(target, reminder.id)
-            else void todoStore.dismissReminder(reminder.id)
-          }}
-        >
-          {t('完成')}
-        </button>
-        {canExec ? (
-          <button
-            type="button"
-            className="todo-btn"
-            title={t("让 agent 现在就把这条做掉；跑完待办自动完成并写一行摘要")}
-            onClick={() => { void handOff() }}
-          >
-            🤖 {t('交给 agent')}
-          </button>
-        ) : null}
-        {snoozeMinutes.map((minutes) => (
-          <button
-            type="button"
-            className="todo-btn"
-            key={minutes}
-            onClick={() => void todoStore.snooze(reminder, minutes)}
-          >
-            {tp('稍后 {minutes} 分钟', { minutes })}
-          </button>
-        ))}
-        <button type="button" className="todo-btn" onClick={() => void todoStore.dismissReminder(reminder.id)}>
-          {t('忽略')}
-        </button>
+        {handedOff ? (
+          <>
+            <span className="todo-toast-note">🤖 {t('已交给 agent，跑完会自动完成并写摘要')}</span>
+            <button type="button" className="todo-btn" onClick={() => void todoStore.dismissReminder(reminder.id)}>
+              {t('关闭')}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              className="todo-btn primary"
+              onClick={() => {
+                const target = todoStore.getSnapshot().data?.todos.find((t) => t.id === reminder.todoId)
+                if (target !== undefined) void todoStore.completeTodo(target, reminder.id)
+                else void todoStore.dismissReminder(reminder.id)
+              }}
+            >
+              {t('完成')}
+            </button>
+            {canExec ? (
+              <button
+                type="button"
+                className="todo-btn"
+                title={t("让 agent 现在就把这条做掉；跑完待办自动完成并写一行摘要")}
+                onClick={() => { void handOff() }}
+              >
+                🤖 {t('交给 agent')}
+              </button>
+            ) : null}
+            {snoozeMinutes.map((minutes) => (
+              <button
+                type="button"
+                className="todo-btn"
+                key={minutes}
+                onClick={() => void todoStore.snooze(reminder, minutes)}
+              >
+                {tp('稍后 {minutes} 分钟', { minutes })}
+              </button>
+            ))}
+            <button type="button" className="todo-btn" onClick={() => void todoStore.dismissReminder(reminder.id)}>
+              {t('忽略')}
+            </button>
+          </>
+        )}
       </div>
     </div>
   )
