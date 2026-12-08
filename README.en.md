@@ -33,7 +33,17 @@ dsh plugin --profile desktop add link:<clone-dir>
 - **Due reminders**: the host scans every 5 seconds and pushes a rich toast with *Done / Snooze / Ignore*. When the window is in the background it becomes a native system notification.
 - **Four styles**: info / success / warning / danger, each with its own sound on/off.
 - **Reminder sound**: volume and timbre adjustable with preview; drop in a custom file or fall back to the built-in synth.
-- **Five agent tools**: `todo_add`, `todo_list`, `todo_complete`, `todo_snooze`, `todo_delete` — say "remind me to send the weekly report in 20 minutes" and it is recorded.
+- **Eight agent tools**: `todo_add`, `todo_list`, `todo_complete`, `todo_snooze`, `todo_delete`, `todo_run`, `todo_exec_status`, `todo_cancel_exec` — say "remind me to send the weekly report in 20 minutes" and it is recorded.
+
+## Hand it to an agent (0.5.0)
+
+A todo can carry an execution binding: target session, permission, optional workspace / preset / model, and free-form extra instructions. Then one click turns it into real work.
+
+- **One click runs it**: the `▶ Hand to agent` button on a todo row, or the fourth button on the due toast. The session is created in the **host process**, so it keeps running and writing back **with the browser closed**.
+- **Writes back by itself**: when the run finishes, the todo is completed and a one-line summary is stored. On failure it stays open with the reason recorded, and you can run it again.
+- **Visible**: rows show *running / done / failed / cancelled*; you can cancel a run in place, and "open session" jumps to the conversation afterwards.
+- **No accidental spend**: due times never auto-run — you click. 20 runs per day max. If the run needs more permission than the current session default you get a confirmation first; declining records `cancelled` and leaves the todo untouched.
+- **Idempotent**: the same todo at the same due time only runs once (changing the due time counts as a new one). Needs DSH 0.2.2+ (`sessionController`); older hosts say so explicitly instead of pretending.
 
 ## Limitations (up front)
 
@@ -43,7 +53,8 @@ These are by design, not bugs waiting to be fixed:
 2. **No in-page sound when the UI is fully closed.** Only the system notification fires, and OS notifications can only use the default alert sound — your custom mp3 will not play.
 3. **~5 second accuracy.** The tick period is 5 seconds, so a 09:00 reminder may land between 09:00:00 and 09:00:05.
 4. **System notifications need permission.** Allow DSH to notify in the OS/browser, otherwise only the in-page toast appears.
-5. **Data stays on this machine.** No upload, no network, no sync; copy `todos.json` yourself to move it.
+5. **Data stays on this machine.** No upload, no network, no sync; copy `todos.json` yourself (or export it from the panel, `schemaVersion` included).
+6. **"Browser closed" is not "app quit".** Agent runs live in the **host process**, so closing the window or the tab, or losing the network, does not stop a run from finishing and writing back. Fully quitting DSH ends the host too: the running run is recorded as `failed` (`Session observation ended before a stopping state`) and the todo stays open — click it again after reopening. Verified on a real machine.
 
 ## Data and endpoints
 
