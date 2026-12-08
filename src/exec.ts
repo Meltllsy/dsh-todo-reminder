@@ -14,18 +14,32 @@ import { randomUUID } from 'node:crypto'
 import type { TodoService } from './service.js'
 import { isExecPermission, MAX_RUNS_PER_DAY, type ExecRun, type TodoItem } from './types.js'
 
-/** `sessionController` 用到的那几个方法（局部类型，避免运行时依赖）。 */
+/**
+ * `sessionController` 用到的那几个方法（局部类型，避免运行时依赖）。
+ * 注意：这几个方法都把**取消信号**放在第二个位置参数上（契约里的
+ * `cancellation: { parameter: 'signal' }`），不是放进 request 对象 ——
+ * 缺了它，实现内部的 `signal.throwIfAborted()` 会直接抛 TypeError。
+ */
 export interface SessionControllerLike {
-  create(input: { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string }): Promise<{ sessionId: string }>
-  prompt(input: {
-    requestId: string
-    sessionId: string
-    mode: 'queue' | 'steer'
-    content: Array<{ type: 'text'; text: string }>
-    clientTimeZone?: string
-  }): Promise<{ accepted: boolean }>
-  wait(input: { sessionId: string; timeoutMs?: number; afterSeq?: number; maxMessages?: number }): Promise<ExecWaitValue>
-  cancel?(input: { sessionId: string }): Promise<unknown>
+  create(
+    input: { workspaceId?: string; cwd?: string; sessionId?: string; agentPreset?: string },
+    signal?: AbortSignal,
+  ): Promise<{ sessionId: string }>
+  prompt(
+    input: {
+      requestId: string
+      sessionId: string
+      mode: 'queue' | 'steer'
+      content: Array<{ type: 'text'; text: string }>
+      clientTimeZone?: string
+    },
+    signal?: AbortSignal,
+  ): Promise<{ accepted: boolean }>
+  wait(
+    input: { sessionId: string; timeoutMs?: number; afterSeq?: number; maxMessages?: number },
+    signal?: AbortSignal,
+  ): Promise<ExecWaitValue>
+  cancel?(input: { sessionId: string }, signal?: AbortSignal): Promise<unknown>
 }
 
 /** `wait` 的返回值（只取我们真正用到的字段）。 */
@@ -104,18 +118,27 @@ export class ExecRunner {
 
     const run = this.deps.service.beginRun({ todoId: todo.id, title: todo.title, key })
     try {
-      const created = await controller.create({
-        ...(config.workspaceId === undefined ? {} : { workspaceId: config.workspaceId }),
-        ...(config.presetId === undefined ? {} : { agentPreset: config.presetId }),
-      })
+      // 一个 run 一条取消信号：超时由 wait 的 timeoutMs 管，这条信号只用于
+      // 满足宿主"方法必须收到 signal"的契约。
+      const signal = AbortSignal.timeout(EXEC_TIMEOUT_MS)
+      const created = await controller.create(
+        {
+          ...(config.workspaceId === undefined ? {} : { workspaceId: config.workspaceId }),
+          ...(config.presetId === undefined ? {} : { agentPreset: config.presetId }),
+        },
+        signal,
+      )
       this.deps.service.attachRunSession(run.id, created.sessionId)
-      await controller.prompt({
-        requestId: `todo-exec-${randomUUID()}`,
-        sessionId: created.sessionId,
-        mode: 'queue',
-        content: [{ type: 'text', text: buildPrompt(todo) }],
-        clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      })
+      await controller.prompt(
+        {
+          requestId: `todo-exec-${randomUUID()}`,
+          sessionId: created.sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: buildPrompt(todo) }],
+          clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
+        signal,
+      )
       void this.awaitCompletion(run.id, created.sessionId, todo)
       return { ok: true, run: { ...run, sessionId: created.sessionId } }
     } catch (error) {
@@ -133,7 +156,7 @@ export class ExecRunner {
     const controller = this.deps.getController()
     if (controller?.cancel !== undefined && run.sessionId !== undefined) {
       try {
-        await controller.cancel({ sessionId: run.sessionId })
+        await controller.cancel({ sessionId: run.sessionId }, AbortSignal.timeout(30_000))
       } catch {
         // 会话可能已经自己结束了：取消失败不影响本地记账。
       }
@@ -150,7 +173,7 @@ export class ExecRunner {
     const controller = this.deps.getController()
     if (controller === undefined) return
     try {
-      const waited = await controller.wait({ sessionId, timeoutMs: EXEC_TIMEOUT_MS, maxMessages: 50 })
+      const waited = await controller.wait({ sessionId, timeoutMs: EXEC_TIMEOUT_MS, maxMessages: 50 }, AbortSignal.timeout(EXEC_TIMEOUT_MS + 60_000))
       if (waited.reason === 'timeout' && waited.state?.active !== false) {
         this.deps.service.finishRun(runId, { status: 'failed', error: '执行超时（20 分钟），已放弃等待' })
         return

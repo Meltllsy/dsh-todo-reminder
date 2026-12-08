@@ -17,6 +17,7 @@
 
 - **数据结构 v3**：`todos.json` 新增 `runs`（执行流水，保留最近 50 条）；`TodoItem` 新增可选的 `exec` 配置。迁移仍走 `MIGRATIONS`，v2 → v3 只是补空数组，旧文件直接读。
 - `state` 接口现在同时返回 `runs`，面板与 Dock 共用同一份数据。
+- **调用契约记一笔**：`sessionController` 的 `create/prompt/wait/cancel` 都是 `(request, signal)` 两个参数，取消信号在**第二个位置**，塞进 request 对象会被严格 schema 拒绝；少了它实现内部 `signal.throwIfAborted()` 会直接抛 `TypeError`。代码里已按这个签名对接，并在自检里用一个「缺 signal 就崩」的假控制器锁住回归。
 
 ### 设计取舍（都写进 README 了）
 

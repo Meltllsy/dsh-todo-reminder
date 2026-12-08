@@ -11,14 +11,19 @@
  */
 import type { TodoService } from './service.js';
 import { type ExecRun, type TodoItem } from './types.js';
-/** `sessionController` 用到的那几个方法（局部类型，避免运行时依赖）。 */
+/**
+ * `sessionController` 用到的那几个方法（局部类型，避免运行时依赖）。
+ * 注意：这几个方法都把**取消信号**放在第二个位置参数上（契约里的
+ * `cancellation: { parameter: 'signal' }`），不是放进 request 对象 ——
+ * 缺了它，实现内部的 `signal.throwIfAborted()` 会直接抛 TypeError。
+ */
 export interface SessionControllerLike {
     create(input: {
         workspaceId?: string;
         cwd?: string;
         sessionId?: string;
         agentPreset?: string;
-    }): Promise<{
+    }, signal?: AbortSignal): Promise<{
         sessionId: string;
     }>;
     prompt(input: {
@@ -30,7 +35,7 @@ export interface SessionControllerLike {
             text: string;
         }>;
         clientTimeZone?: string;
-    }): Promise<{
+    }, signal?: AbortSignal): Promise<{
         accepted: boolean;
     }>;
     wait(input: {
@@ -38,10 +43,10 @@ export interface SessionControllerLike {
         timeoutMs?: number;
         afterSeq?: number;
         maxMessages?: number;
-    }): Promise<ExecWaitValue>;
+    }, signal?: AbortSignal): Promise<ExecWaitValue>;
     cancel?(input: {
         sessionId: string;
-    }): Promise<unknown>;
+    }, signal?: AbortSignal): Promise<unknown>;
 }
 /** `wait` 的返回值（只取我们真正用到的字段）。 */
 export interface ExecWaitValue {
