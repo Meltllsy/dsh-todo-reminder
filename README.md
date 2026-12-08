@@ -123,9 +123,11 @@ npm run build        # host 半：tsc → lib/
 npm run build:client # client 半：tsdown → lib/client.js
 npm run typecheck
 npm run check:compat
+npm test             # 5 套自检，99 条断言，零依赖（node: 起临时目录 + 假 HTTP server）
+npm run test:i18n    # 词典覆盖率：源码里用到的 key 是否都有英文
 ```
 
-host 半只依赖 `node:` 内置模块（零运行时依赖）；client 半由 tsdown 打成 ModuleLoader 客户端包，React 交给宿主运行时。
+host 半只依赖 `node:` 内置模块（零运行时依赖）；client 半由 tsdown 打成 ModuleLoader 客户端包，React 交给宿主运行时。自检覆盖结构迁移、备份轮转、ICS 生成、导出/导入路由、执行闭环（幂等 / 日上限 / 权限确认 / 取消 / 摘要抽取），其中执行闭环那条用的是一个「缺 signal 就崩」的假 `sessionController`，用来锁住调用契约。
 
 ## License
 

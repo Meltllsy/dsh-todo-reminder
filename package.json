@@ -53,6 +53,8 @@
     "build:client": "tsdown",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json",
     "prepack": "npm run build && npm run build:client",
+    "test": "node test/mig.test.mjs && node test/backup.test.mjs && node test/ics.test.mjs && node test/api.test.mjs && node test/exec.test.mjs",
+    "test:i18n": "node test/i18n-coverage.mjs",
     "check:compat": "node scripts/check-compat.mjs"
   },
   "keywords": [
