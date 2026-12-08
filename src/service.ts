@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { loadDocWithStatus, saveDoc, todoDataFile, type PersistedTodoDoc } from './store.js'
+import { coerceTodos, loadDocWithStatus, saveDoc, todoDataFile, type PersistedTodoDoc } from './store.js'
 import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, STALE_REMINDER_MS, type DockSettings, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoItem, type TodoPatch, type TodoSettings, type TodoState } from './types.js'
 
 export interface TodoServiceConfig {
@@ -41,6 +41,9 @@ export class TodoService {
     const loaded = loadDocWithStatus(this.dataFile)
     this.doc = loaded.doc
     this.loadWarning = loaded.warning
+    if (loaded.migratedFrom !== undefined) {
+      console.info(`[dsh-todo-reminder] 数据结构已升级：v${loaded.migratedFrom} → v${this.doc.schemaVersion}`)
+    }
   }
 
   /** 订阅状态变化（SSE 推送用）。返回取消订阅函数。 */
@@ -241,6 +244,69 @@ export class TodoService {
     if (changed) this.flush()
   }
 
+  // ── 导出 / 导入：数据在我手上，随时能带走、能带回来 ─────────────────
+
+  /** 导出负载：结构版本 + 全部待办 + 设置（提醒事件是运行时状态，不导出）。 */
+  exportPayload(now: number = Date.now()): { schemaVersion: number; exportedAt: number; todos: TodoItem[]; settings: TodoSettings } {
+    return {
+      schemaVersion: this.doc.schemaVersion,
+      exportedAt: now,
+      todos: this.doc.todos.map((t) => ({ ...t })),
+      settings: this.settings(),
+    }
+  }
+
+  /** 导出成 Markdown：给人看、贴进笔记，字段与 JSON 导出一致。 */
+  exportMarkdown(now: number = Date.now()): string {
+    const todos = [...this.doc.todos].sort((a, b) => a.createdAt - b.createdAt)
+    const open = todos.filter((t) => !t.done)
+    const done = todos.filter((t) => t.done)
+    const line = (t: TodoItem): string => {
+      const bits = [`- [${t.done ? 'x' : ' '}] ${t.title}`]
+      if (t.dueAt !== undefined) bits.push(`截止 ${formatStamp(t.dueAt)}`)
+      if (t.reminderStyle !== 'info') bits.push(`样式 ${t.reminderStyle}`)
+      if (t.note !== '') bits.push(`备注：${t.note.replace(/\n/g, ' ')}`)
+      return bits.join(' · ')
+    }
+    return [
+      `# 待办导出 · ${formatStamp(now)}`,
+      '',
+      `共 ${todos.length} 条：未完成 ${open.length} / 已完成 ${done.length}`,
+      '',
+      '## 未完成',
+      ...(open.length === 0 ? ['（无）'] : open.map(line)),
+      '',
+      '## 已完成',
+      ...(done.length === 0 ? ['（无）'] : done.map(line)),
+      '',
+    ].join('\n')
+  }
+
+  /**
+   * 导入待办：按 `id + createdAt` 去重（同一份文件导两次不会翻倍）。
+   * 已存在的条目以本地为准、原地不动；新条目按创建时间并入。
+   */
+  importTodos(raw: unknown): { added: number; skipped: number; invalid: number } {
+    const { todos, invalid } = coerceTodos(raw)
+    const seen = new Set(this.doc.todos.map(dedupeKey))
+    const fresh: TodoItem[] = []
+    let skipped = 0
+    for (const todo of todos) {
+      const key = dedupeKey(todo)
+      if (seen.has(key)) {
+        skipped += 1
+        continue
+      }
+      seen.add(key)
+      fresh.push(todo)
+    }
+    if (fresh.length > 0) {
+      this.doc.todos = [...this.doc.todos, ...fresh].sort((a, b) => a.createdAt - b.createdAt)
+      this.flush()
+    }
+    return { added: fresh.length, skipped, invalid }
+  }
+
   private clearRemindersFor(todoId: string): void {
     this.doc.reminders = this.doc.reminders.filter((r) => r.todoId !== todoId)
   }
@@ -261,4 +327,16 @@ export class TodoService {
       }
     }
   }
+}
+
+/** 导入去重键：同一 id 且同一创建时间 = 同一条待办。 */
+function dedupeKey(todo: TodoItem): string {
+  return `${todo.id}\u0000${todo.createdAt}`
+}
+
+/** 本地时间 `YYYY-MM-DD HH:mm`（导出用，不引第三方日期库）。 */
+function formatStamp(at: number): string {
+  const date = new Date(at)
+  const pad = (value: number): string => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
 }

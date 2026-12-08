@@ -1,6 +1,7 @@
 /**
  * 磁盘持久化：todo + 提醒事件 + 设置写一份 JSON 到 $DSH_HOME/todo-reminder/todos.json。
  * 原子写（tmp + rename）、容错读（损坏 → 先把原件改名留底，再以空清单启动）。
+ * 结构升级走 `schemaVersion` + 迁移链：读到旧文件先逐级升到当前版本，再原子写回。
  * 只依赖 node: 内置模块。
  * @module dsh-todo-reminder/store
  */
@@ -10,12 +11,28 @@ import { basename, dirname, join } from 'node:path'
 import { homedir } from 'node:os'
 import { clampNumber, DEFAULT_TODO_SETTINGS, isReminderStyle, REMINDER_STYLES, sanitizeMinutesList, type DockSettings, type ReminderEvent, type ReminderStyle, type SoundSettings, type TodoItem, type TodoSettings } from './types.js'
 
+/** 当前持久化结构版本：加字段或改语义时 +1，并在 MIGRATIONS 里补一级。 */
+export const SCHEMA_VERSION = 2
+
 /** 持久化文档形态。 */
 export interface PersistedTodoDoc {
+  schemaVersion: number
   todos: TodoItem[]
   reminders: ReminderEvent[]
   settings: TodoSettings
 }
+
+/** 一级迁移：把 vN 的原始 JSON 变成 vN+1。只做结构搬运，字段容错交给 normalize*。 */
+type Migration = (raw: Record<string, unknown>) => Record<string, unknown>
+
+/**
+ * 迁移链表：键是「源版本」。
+ * v1 = 没有 schemaVersion 字段的时代，数据形态与 v2 相同，只补版本号。
+ */
+const MIGRATIONS: Record<number, Migration> = {
+  1: (raw) => ({ ...raw, schemaVersion: 2 }),
+}
+
 
 /** 持久化目录：$DSH_HOME（优先）或 ~/.dsh。 */
 export function todoHomeDir(): string {
@@ -112,9 +129,25 @@ function normalizeSettings(raw: unknown): TodoSettings {
   return base
 }
 
+/**
+ * 把外部 JSON 里的待办数组转成合法条目（导入用）。
+ * 与读盘同一条容错路径：字段缺失照常补默认，整条不像待办才计入 invalid。
+ */
+export function coerceTodos(raw: unknown): { todos: TodoItem[]; invalid: number } {
+  const list = Array.isArray(raw) ? raw : []
+  const todos: TodoItem[] = []
+  let invalid = 0
+  for (const entry of list) {
+    const item = typeof entry === 'object' && entry !== null ? normalizeTodo(entry as Record<string, unknown>) : undefined
+    if (item === undefined) invalid += 1
+    else todos.push(item)
+  }
+  return { todos, invalid }
+}
+
 export function emptyDoc(): PersistedTodoDoc {
   // 深拷贝：浅拷贝会让嵌套对象与 DEFAULT_TODO_SETTINGS 共享引用，写设置将污染默认常量。
-  return { todos: [], reminders: [], settings: normalizeSettings(undefined) }
+  return { schemaVersion: SCHEMA_VERSION, todos: [], reminders: [], settings: normalizeSettings(undefined) }
 }
 
 /**
@@ -123,7 +156,7 @@ export function emptyDoc(): PersistedTodoDoc {
  * warning —— 否则下一次写入会把用户唯一的原件覆盖成空，等于静默丢数据。
  * @returns 文档 + 可选的非致命告警文案。
  */
-export function loadDocWithStatus(file: string = todoDataFile()): { doc: PersistedTodoDoc; warning?: string } {
+export function loadDocWithStatus(file: string = todoDataFile()): { doc: PersistedTodoDoc; warning?: string; migratedFrom?: number } {
   let text: string
   try {
     text = readFileSync(file, 'utf8')
@@ -143,7 +176,51 @@ export function loadDocWithStatus(file: string = todoDataFile()): { doc: Persist
     return quarantineAndReset(file, '顶层不是对象')
   }
 
-  const raw = parsed as { todos?: unknown; reminders?: unknown; settings?: unknown }
+  const raw = parsed as Record<string, unknown>
+  const from = schemaVersionOf(raw)
+
+  // 比当前版本新的文件：不认识的结构不猜、不覆盖，按当前版本尽力读。
+  if (from > SCHEMA_VERSION) {
+    return {
+      doc: normalizeDoc(raw).doc,
+      warning: `数据文件来自更新的插件版本（v${from}），已按 v${SCHEMA_VERSION} 兼容读取，本次不做迁移。`,
+    }
+  }
+
+  const chain = runMigrations(raw, from)
+  const normalized = normalizeDoc(chain.raw)
+  // 已是当前版本，或迁移链缺级（缺级时绝不写回，否则会把没升到位的文件标成新版本）。
+  if (from === SCHEMA_VERSION || !chain.complete) {
+    return { doc: normalized.doc, ...(normalized.warning === undefined ? {} : { warning: normalized.warning }) }
+  }
+
+  // 旧文件：迁移后立刻原子写回，省得每次启动都重算一遍。
+  const writeFailure = saveDoc(normalized.doc, file)
+  const notices = [`数据已从 v${from} 迁移到 v${SCHEMA_VERSION}`]
+  if (writeFailure !== undefined) notices.push(`写回失败：${writeFailure}`)
+  if (normalized.warning !== undefined) notices.push(normalized.warning)
+  return { doc: normalized.doc, warning: `${notices.join('；')}。`, migratedFrom: from }
+}
+
+/** 读文件里的结构版本；没有该字段 = v1（0.3.x 时代）。 */
+function schemaVersionOf(raw: Record<string, unknown>): number {
+  const value = raw.schemaVersion
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.floor(value) : 1
+}
+
+/** 逐级执行迁移；缺级时原样返回并标记 incomplete。 */
+function runMigrations(raw: Record<string, unknown>, from: number): { raw: Record<string, unknown>; complete: boolean } {
+  let current = raw
+  for (let version = from; version < SCHEMA_VERSION; version += 1) {
+    const step = MIGRATIONS[version]
+    if (step === undefined) return { raw, complete: false }
+    current = step(current)
+  }
+  return { raw: current, complete: true }
+}
+
+/** 原始 JSON → 内存文档（字段级容错：能读的留下，读不了的跳过并报数）。 */
+function normalizeDoc(raw: Record<string, unknown>): { doc: PersistedTodoDoc; warning?: string } {
   const rawTodos = Array.isArray(raw.todos) ? raw.todos : []
   const rawReminders = Array.isArray(raw.reminders) ? raw.reminders : []
   const todos = rawTodos.map((t) => normalizeTodo(t as Record<string, unknown>)).filter((t): t is TodoItem => t !== undefined)
@@ -152,7 +229,8 @@ export function loadDocWithStatus(file: string = todoDataFile()): { doc: Persist
   // 结构合法但有条目被丢弃（字段缺失 / 类型不对）：保留能读的部分，并如实报数。
   const dropped = rawTodos.length - todos.length + (rawReminders.length - reminders.length)
   const warning = dropped > 0 ? `有 ${dropped} 条记录格式异常已跳过（其余正常加载）。` : undefined
-  return { doc: { todos, reminders, settings: normalizeSettings(raw.settings) }, warning }
+  // 内存里永远是当前版本的结构。
+  return { doc: { schemaVersion: SCHEMA_VERSION, todos, reminders, settings: normalizeSettings(raw.settings) }, ...(warning === undefined ? {} : { warning }) }
 }
 
 /** 兼容入口：只要文档（告警由 loadDocWithStatus 提供）。 */
@@ -189,7 +267,8 @@ export function saveDoc(doc: PersistedTodoDoc, file: string = todoDataFile()): s
   try {
     mkdirSync(dirname(file), { recursive: true })
     const tmp = `${file}.tmp`
-    writeFileSync(tmp, JSON.stringify(doc, null, 2), 'utf8')
+    // 落盘时永远标记当前版本：迁移过或没迁移过，写出来的都是最新结构。
+    writeFileSync(tmp, JSON.stringify({ ...doc, schemaVersion: SCHEMA_VERSION }, null, 2), 'utf8')
     renameSync(tmp, file)
     return undefined
   } catch (error) {

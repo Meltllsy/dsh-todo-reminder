@@ -14,5 +14,7 @@ export interface WebRoute {
 }
 /** Browser-facing base path. */
 export declare const TODO_API_PREFIX = "/api/todo";
+/** 文档里写明的稳定前缀；与 `/api/todo` 等价，两个都注册（旧客户端不受影响）。 */
+export declare const TODO_API_ALIAS = "/api/todo-reminder";
 /** 构建完整路由族。 */
 export declare function makeTodoRoutes(service: TodoService): WebRoute[];

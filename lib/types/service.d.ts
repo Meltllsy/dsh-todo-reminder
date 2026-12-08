@@ -65,6 +65,24 @@ export declare class TodoService {
      * @param now - 当前 epoch ms。
      */
     tick(now: number): void;
+    /** 导出负载：结构版本 + 全部待办 + 设置（提醒事件是运行时状态，不导出）。 */
+    exportPayload(now?: number): {
+        schemaVersion: number;
+        exportedAt: number;
+        todos: TodoItem[];
+        settings: TodoSettings;
+    };
+    /** 导出成 Markdown：给人看、贴进笔记，字段与 JSON 导出一致。 */
+    exportMarkdown(now?: number): string;
+    /**
+     * 导入待办：按 `id + createdAt` 去重（同一份文件导两次不会翻倍）。
+     * 已存在的条目以本地为准、原地不动；新条目按创建时间并入。
+     */
+    importTodos(raw: unknown): {
+        added: number;
+        skipped: number;
+        invalid: number;
+    };
     private clearRemindersFor;
     private flush;
     private notify;
