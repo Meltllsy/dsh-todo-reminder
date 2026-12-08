@@ -43,6 +43,7 @@ export interface SessionControllerLike {
         timeoutMs?: number;
         afterSeq?: number;
         maxMessages?: number;
+        signal?: AbortSignal;
     }, signal?: AbortSignal): Promise<ExecWaitValue>;
     cancel?(input: {
         sessionId: string;
@@ -91,9 +92,8 @@ export declare class ExecRunner {
      */
     private awaitCompletion;
 }
-/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */
-export declare function execKey(todo: TodoItem): string;
+/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */ export declare function execKey(todo: TodoItem): string;
 /** 投喂给 agent 的第一条消息：待办标题 + 附加指令 + 收尾要求。 */
 export declare function buildPrompt(todo: TodoItem): string;
-/** 从 `wait().output` 里抽最后一段助手文本（形状容错：字符串 / 数组 / 嵌套 content）。 */
+/** 从 `wait().output` 里抽最后一段助手文本（形状容错：字符串 / 数组 / 事件记录）。 */
 export declare function extractSummary(output: unknown): string;

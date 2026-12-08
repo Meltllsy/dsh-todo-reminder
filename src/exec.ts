@@ -11,7 +11,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { appendFileSync, mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import type { TodoService } from './service.js'
+import { todoHomeDir } from './store.js'
 import { isExecPermission, MAX_RUNS_PER_DAY, type ExecRun, type TodoItem } from './types.js'
 
 /**
@@ -36,7 +39,7 @@ export interface SessionControllerLike {
     signal?: AbortSignal,
   ): Promise<{ accepted: boolean }>
   wait(
-    input: { sessionId: string; timeoutMs?: number; afterSeq?: number; maxMessages?: number },
+    input: { sessionId: string; timeoutMs?: number; afterSeq?: number; maxMessages?: number; signal?: AbortSignal },
     signal?: AbortSignal,
   ): Promise<ExecWaitValue>
   cancel?(input: { sessionId: string }, signal?: AbortSignal): Promise<unknown>
@@ -173,7 +176,14 @@ export class ExecRunner {
     const controller = this.deps.getController()
     if (controller === undefined) return
     try {
-      const waited = await controller.wait({ sessionId, timeoutMs: EXEC_TIMEOUT_MS, maxMessages: 50 }, AbortSignal.timeout(EXEC_TIMEOUT_MS + 60_000))
+      // 宿主 `wait` 的取消信号既可能读位置参数，也可能读 request 里的同名字段
+      // （SessionWaitRequest 是 additionalProperties:true，多塞一个 signal 不会被拒），
+      // 两处都给，省得再猜一次。
+      const waitSignal = AbortSignal.timeout(EXEC_TIMEOUT_MS + 60_000)
+      const waited = await controller.wait(
+        { sessionId, timeoutMs: EXEC_TIMEOUT_MS, maxMessages: 50, signal: waitSignal },
+        waitSignal,
+      )
       if (waited.reason === 'timeout' && waited.state?.active !== false) {
         this.deps.service.finishRun(runId, { status: 'failed', error: '执行超时（20 分钟），已放弃等待' })
         return
@@ -186,13 +196,28 @@ export class ExecRunner {
       this.deps.service.complete(todo.id)
       this.deps.service.finishRun(runId, { status: 'done', ...(summary === '' ? {} : { summary }) })
     } catch (error) {
+      traceFailure(runId, error)
       this.deps.service.finishRun(runId, { status: 'failed', error: describe(error) })
     }
   }
 }
 
-/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */
-export function execKey(todo: TodoItem): string {
+/**
+ * 失败现场留档：宿主内部抛错常常只剩一句 message，没有 stack 根本看不出是
+ * 哪个调用炸的。写到数据目录的 exec-trace.log（面板里"打开文件夹"能看到）。
+ */
+function traceFailure(runId: string, error: unknown): void {
+  try {
+    const dir = join(todoHomeDir(), 'todo-reminder')
+    mkdirSync(dir, { recursive: true })
+    const stack = error instanceof Error ? (error.stack ?? error.message) : String(error)
+    appendFileSync(join(dir, 'exec-trace.log'), `${new Date().toISOString()} ${runId}\n${stack}\n----\n`, 'utf8')
+  } catch {
+    // 留档失败不影响主流程
+  }
+}
+
+/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */export function execKey(todo: TodoItem): string {
   return `${todo.id}@${todo.dueAt ?? todo.createdAt}`
 }
 
@@ -205,11 +230,14 @@ export function buildPrompt(todo: TodoItem): string {
   return lines.join('\n')
 }
 
-/** 从 `wait().output` 里抽最后一段助手文本（形状容错：字符串 / 数组 / 嵌套 content）。 */
+/** 递归取助手文本时跳过的字段：这些都是事件名 / 角色 / id，不是人话。 */
+const SKIP_KEYS = new Set(['type', 'role', 'id', 'turn', 'kind', 'sessionId', 'requestId', 'cursor'])
+
+/** 从 `wait().output` 里抽最后一段助手文本（形状容错：字符串 / 数组 / 事件记录）。 */
 export function extractSummary(output: unknown): string {
   const texts: string[] = []
   const visit = (value: unknown, depth: number): void => {
-    if (depth > 6 || value === null || value === undefined) return
+    if (depth > 8 || value === null || value === undefined) return
     if (typeof value === 'string') {
       const trimmed = value.trim()
       if (trimmed !== '') texts.push(trimmed)
@@ -220,14 +248,17 @@ export function extractSummary(output: unknown): string {
       return
     }
     if (typeof value === 'object') {
-      const record = value as Record<string, unknown>
-      // 优先取「助手自己说的话」：text > content > 其它字符串字段。
-      if (record.text !== undefined) visit(record.text, depth + 1)
-      else if (record.content !== undefined) visit(record.content, depth + 1)
+      // 真宿主的形状是 { records: [{ type: 'event', event: { data: { message: { content: [{ type:'text', text } ] } } } }] }，
+      // 只认 text/content 会漏掉中间那几层，所以统一递归所有字段。
+      for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+        if (SKIP_KEYS.has(key)) continue
+        visit(item, depth + 1)
+      }
     }
   }
   visit(output, 0)
-  const last = texts.filter((t) => !t.startsWith('{')).pop() ?? ''
+  const human = texts.filter((t) => t.length > 1 && !/^[a-z-]+\/[a-z-]+$/.test(t) && !t.startsWith('{'))
+  const last = human.pop() ?? ''
   return last.replace(/\s+/g, ' ').slice(0, SUMMARY_LIMIT)
 }
 
