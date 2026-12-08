@@ -101,10 +101,60 @@ export const EN: Record<string, string> = {
   '点击展开清单 · 上下拖动可移动': 'Click to expand · drag to move',
   '拖动可上下移动': 'Drag to move',
   '稍后 {minutes} 分钟再提醒': 'Snooze {minutes} min',
+  // 到期文案（Dock / 面板共用）
+  '{style}：{title}': '{style}: {title}',
+  '今天 {clock}': 'Today {clock}',
+  '明天 {clock}': 'Tomorrow {clock}',
+  '{month}/{day}': '{month}/{day}',
+  '{month}月{day}日 {clock}': '{month}/{day} {clock}',
+  '已逾期 {minutes} 分钟': 'Overdue {minutes} min',
+  '已逾期 {hours} 小时': 'Overdue {hours} h',
+  // 样式名（styles.ts 的 STYLE_META.label）
+  '纪念': 'Milestone',
+  // 设置项提示（title 属性）
+  '开启后，切出到别的窗口也能收到系统通知': 'Also notify when the window is in the background',
+  '关闭面板（Esc 也可以）': 'Close panel (Esc)',
+  '关闭': 'Close',
+  '{style}：这类待办提醒是否出声': '{style}: whether this kind of reminder plays a sound',
+  '稍后提醒的分钟数（逗号分隔，如 5,15,60）': 'Snooze minutes, comma separated (e.g. 5,15,60)',
+  '开启后，标签页开着也会出声；关闭则只剩系统通知的默认提示音（且仅在切出时）':
+    'On: ring while the tab is open. Off: only the system notification sound, and only when in the background.',
+  '待办提醒音量（与会话提醒音量互相独立）': 'Todo volume (independent of session reminders)',
+  'danger 样式提醒连响几次': 'How many times a danger reminder repeats',
+  '试听待办提醒音': 'Preview the todo sound',
+  '在文件管理器里打开音效文件所在目录': 'Reveal the sound folder in your file manager',
+  '音源 ~/.dsh/todo-reminder/sound.mp3（缺省用内置合成音）':
+    'Source: ~/.dsh/todo-reminder/sound.mp3 (falls back to the built-in tone)',
+  '窗口右侧边缘常驻的待办小窗，可收起': 'A small dock on the right edge, collapsible',
+  '收起时直接显示下一件要做的事（到期时间 + 标题）': 'When collapsed, show the next item (due time + title)',
+  '导出为 JSON：含结构版本与设置，可以原样导回': 'Export JSON: schema version + settings, importable as-is',
+  '导出为 Markdown：给人看或贴进笔记': 'Export Markdown: for humans and notes',
+  '导入之前导出的 JSON；按 id + 创建时间去重，导两次也不会翻倍':
+    'Import a previous JSON export; deduplicated by id + created time',
+  '系统日历里「添加日历 → 订阅 URL」填这个地址；提醒由系统日历执行，浏览器关着也有效':
+    'Subscribe to this URL in your calendar app; alarms fire even with the browser closed',
+  '提醒时间': 'Reminder time',
+  // 音效来源
+  '未解锁（在页面里点一下即可）': 'Locked (click anywhere in the page)',
+  '自定义音效文件': 'Custom sound file',
+  '内置合成音': 'Built-in tone',
 }
+
+/**
+ * 中文词典：key 就是原文，值等于 key —— 看起来「什么都没做」，但必须显式登记。
+ *
+ * 外壳的查找顺序是「当前语言词典 → 该语言的 fallback 链 → 默认语言 → key 本身」，
+ * **默认语言排在 key 之前**。只登记英文时，主界面是中文也会先命中默认语言（en-US）
+ * 拿到我们登记的英文词典，界面就整体变成英文了 —— 这就是「为什么我的是英文版」。
+ * 把中文语言 id 也登记一遍（自映射），中文环境才会先命中中文词典、原样显示原文。
+ */
+const ZH: Record<string, string> = Object.fromEntries(Object.keys(EN).map((key) => [key, key]))
 
 /** 需要登记英文的语言 id（主界面语言可能是 en / en-US / en-GB）。 */
 const EN_LOCALES = ['en', 'en-US', 'en-GB']
+
+/** 需要登记中文的语言 id（繁体用简体原文也不别扭，总好过变英文）。 */
+const ZH_LOCALES = ['zh', 'zh-CN', 'zh-TW', 'zh-HK', 'zh-Hant']
 
 type Translate = (key: string) => string
 
@@ -141,6 +191,9 @@ export function attachLocale(face: LocaleFace | undefined): () => void {
       // 吞掉即可继续 bind —— 否则一次热更新就把英文界面悄悄弄丢。
       for (const locale of EN_LOCALES) {
         try { face.register.call(face, NS, locale, EN) } catch { }
+      }
+      for (const locale of ZH_LOCALES) {
+        try { face.register.call(face, NS, locale, ZH) } catch { }
       }
       const fn = face.bind.call(face, NS)
       bound = (key: string): string => {

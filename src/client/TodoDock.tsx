@@ -58,8 +58,8 @@ function shortTime(dueAt: number, now: number): string {
   const tomorrow = new Date(now)
   tomorrow.setDate(tomorrow.getDate() + 1)
   if (sameDay(due, today)) return `${pad(due.getHours())}:${pad(due.getMinutes())}`
-  if (sameDay(due, tomorrow)) return `明天 ${pad(due.getHours())}:${pad(due.getMinutes())}`
-  return `${due.getMonth() + 1}/${due.getDate()}`
+  if (sameDay(due, tomorrow)) return tp('明天 {clock}', { clock: `${pad(due.getHours())}:${pad(due.getMinutes())}` })
+  return tp('{month}/{day}', { month: due.getMonth() + 1, day: due.getDate() })
 }
 
 /** 清单里的到期文案（逾期给出已过多久）。 */
@@ -68,14 +68,16 @@ function dueLabel(dueAt: number, now: number): string {
   const clock = `${pad(due.getHours())}:${pad(due.getMinutes())}`
   if (dueAt <= now) {
     const minutes = Math.max(1, Math.round((now - dueAt) / 60_000))
-    return minutes < 60 ? `已逾期 ${minutes} 分钟` : `已逾期 ${Math.round(minutes / 60)} 小时`
+    return minutes < 60
+      ? tp('已逾期 {minutes} 分钟', { minutes })
+      : tp('已逾期 {hours} 小时', { hours: Math.round(minutes / 60) })
   }
   const today = new Date(now)
   const tomorrow = new Date(now)
   tomorrow.setDate(tomorrow.getDate() + 1)
-  if (sameDay(due, today)) return `今天 ${clock}`
-  if (sameDay(due, tomorrow)) return `明天 ${clock}`
-  return `${due.getMonth() + 1}月${due.getDate()}日 ${clock}`
+  if (sameDay(due, today)) return tp('今天 {clock}', { clock })
+  if (sameDay(due, tomorrow)) return tp('明天 {clock}', { clock })
+  return tp('{month}月{day}日 {clock}', { month: due.getMonth() + 1, day: due.getDate(), clock })
 }
 
 function loadCollapsed(): boolean {

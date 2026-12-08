@@ -144,7 +144,7 @@ export function ReminderLayer(): ReactElement {
     for (const reminder of freshReminders) {
       const meta = STYLE_META[reminder.style]
       try {
-        new Notification(`${meta.icon} ${meta.label}：${reminder.title}`, {
+        new Notification(tp('{style}：{title}', { style: `${meta.icon} ${t(meta.label)}`, title: reminder.title }), {
           body: t('点击回到 DSH 处理（完成 / 稍后提醒 / 忽略）'),
           tag: `dsh-todo-${reminder.id}`,
           // 页面内音效已负责出声时，系统通知静音，避免响两遍；未解锁则交回系统提示音。
