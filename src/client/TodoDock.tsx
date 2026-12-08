@@ -274,6 +274,9 @@ export function TodoDock(): ReactElement | null {
     )
   }
 
+  /** 有 toast 压着的时候把 Dock 让到 toast 下方：两者都贴右上角，否则必打架。 */
+  const stackY = reminders.length > 0 ? Math.max(y, 136) : y
+
   if (!dock.enabled) return null
 
   if (collapsed) {
@@ -292,7 +295,7 @@ export function TodoDock(): ReactElement | null {
         data-overdue={overdue ? 'true' : undefined}
         /* 关键尺寸走内联：样式表即使没生效，长标题也撑不开它。 */
         style={{
-          top: y,
+          top: stackY,
           position: 'fixed',
           right: 0,
           display: 'flex',
@@ -339,7 +342,7 @@ export function TodoDock(): ReactElement | null {
       data-collapsed="false"
       data-overdue={overdue ? 'true' : undefined}
       /* 展开态同样内联封顶：样式表缺席也不会被长标题撑开。 */
-      style={{ top: y, maxWidth: 340, overflow: 'hidden' }}
+      style={{ top: stackY, maxWidth: 340, overflow: 'hidden' }}
     >
       <div
         className="todo-dock-head"

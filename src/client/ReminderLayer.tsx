@@ -57,9 +57,21 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
           </>
         ) : (
           <>
+            {/* 绑了 exec 的待办，主意图就是交出去：把它放第一位并标成主按钮，
+                「完成」退第二。不绑 exec 的仍然是「完成」打头。 */}
+            {canExec ? (
+              <button
+                type="button"
+                className="todo-btn primary"
+                title={t("让 agent 现在就把这条做掉；跑完待办自动完成并写一行摘要")}
+                onClick={() => { void handOff() }}
+              >
+                🤖 {t('交给 agent')}
+              </button>
+            ) : null}
             <button
               type="button"
-              className="todo-btn primary"
+              className={canExec ? 'todo-btn' : 'todo-btn primary'}
               onClick={() => {
                 const target = todoStore.getSnapshot().data?.todos.find((t) => t.id === reminder.todoId)
                 if (target !== undefined) void todoStore.completeTodo(target, reminder.id)
@@ -68,16 +80,6 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
             >
               {t('完成')}
             </button>
-            {canExec ? (
-              <button
-                type="button"
-                className="todo-btn"
-                title={t("让 agent 现在就把这条做掉；跑完待办自动完成并写一行摘要")}
-                onClick={() => { void handOff() }}
-              >
-                🤖 {t('交给 agent')}
-              </button>
-            ) : null}
             {snoozeMinutes.map((minutes) => (
               <button
                 type="button"
