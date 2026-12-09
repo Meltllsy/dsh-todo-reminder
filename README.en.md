@@ -9,8 +9,6 @@
 
 ![Panel](docs/panel.png)
 
-![Demo](docs/demo.gif)
-
 ## Install
 
 ```bash

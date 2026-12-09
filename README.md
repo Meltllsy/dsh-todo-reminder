@@ -9,8 +9,6 @@
 
 ![待办面板](docs/panel.png)
 
-![操作演示](docs/demo.gif)
-
 ## 安装
 
 ```bash
