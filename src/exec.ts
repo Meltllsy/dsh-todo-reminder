@@ -284,6 +284,7 @@ const CONTAINER_KEYS = new Set([
 /** 从 `wait().output` 里抽最后一段助手正文：结构优先，形状不认识才退回宽递归。 */
 export function extractSummary(output: unknown): string {
   const texts: string[] = []
+  let sawStructured = false
   const visit = (value: unknown, depth: number): void => {
     if (depth > 10 || value === null || value === undefined) return
     if (Array.isArray(value)) {
@@ -292,6 +293,7 @@ export function extractSummary(output: unknown): string {
     }
     if (typeof value !== 'object') return
     const node = value as Record<string, unknown>
+    if (typeof node['type'] === 'string') sawStructured = true
     if (node['type'] === 'text' && typeof node['text'] === 'string') {
       const trimmed = node['text'].trim()
       if (trimmed !== '') texts.push(trimmed)
@@ -302,7 +304,8 @@ export function extractSummary(output: unknown): string {
     }
   }
   visit(output, 0)
-  const text = texts.length > 0 ? (texts[texts.length - 1] as string) : looseText(output)
+  // 认得结构但没有助手正文（整轮只有工具调用 / 会话被拦住）：给空串，别拿工具名或状态说明冒充结论。
+  const text = texts.length > 0 ? (texts[texts.length - 1] as string) : sawStructured ? '' : looseText(output)
   return text.replace(/\s+/g, ' ').trim().slice(0, SUMMARY_LIMIT)
 }
 
@@ -329,8 +332,16 @@ function looseText(output: unknown): string {
     }
   }
   visit(output, 0)
-  const human = found.filter((t) => t.length > 1 && !/^[a-z-]+\/[a-z-]+$/.test(t) && !t.startsWith('{'))
-  return human.pop() ?? ''
+  // 兜底路径只认「像人话」的串：纯小写标识符（工具名 append / 字段名）、事件名、JSON 都扔掉。
+  const human = found.filter(
+    (t) =>
+      t.length > 1 &&
+      !/^[a-z0-9_.\-/]+$/i.test(t) &&
+      !t.startsWith('{') &&
+      !t.startsWith('http'),
+  )
+  // 同一轮里最长的那段通常是给用户的结论，比「最后出现的串」更可靠。
+  return human.sort((a, b) => b.length - a.length)[0] ?? ''
 }
 
 function describe(error: unknown): string {

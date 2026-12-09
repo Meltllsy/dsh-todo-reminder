@@ -240,6 +240,17 @@ async function settled(service, runId, tries = 60) {
   const noisySummary = extractSummary(noisy)
   check('摘要：不吃工具参数', noisySummary === '最大的 5 个文件：a.ts b.ts c.ts', noisySummary)
   check('摘要：不是 append', noisySummary !== 'append', noisySummary)
+
+  // 真机第二次踩坑：整轮只有工具调用、没有助手正文（会话在等用户回答就失败了），
+  // 宽递归把工具名 append 当成正文。现在必须给出空串而不是工具名。
+  const onlyTool = {
+    records: [
+      { type: 'event', event: { type: 'tool/call', data: { name: 'append' } } },
+      { type: 'event', event: { type: 'turn/end', data: { turn: 1, reason: { kind: 'blocked', explanation: '等你回答' } } } },
+    ],
+  }
+  const onlyToolSummary = extractSummary(onlyTool)
+  check('摘要：只有工具调用时不给工具名', onlyToolSummary === '', onlyToolSummary)
 }
 
 rmSync(dir, { recursive: true, force: true })
