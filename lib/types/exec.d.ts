@@ -68,6 +68,8 @@ export interface ExecStartResult {
     error?: ExecError;
     message?: string;
     run?: ExecRun;
+    /** `confirm-required` 时一并给出：界面拿它再发一次才算用户真点过。 */
+    confirmToken?: string;
 }
 /** 调度执行器。 */
 export declare class ExecRunner {
@@ -77,7 +79,7 @@ export declare class ExecRunner {
     available(): boolean;
     /** 起跑：幂等键 + 单日上限 + 危险权限确认，三关都过才建会话。 */
     start(todoId: string, opts?: {
-        confirmed?: boolean;
+        confirmToken?: string;
         force?: boolean;
     }): Promise<ExecStartResult>;
     /** 取消一次执行（同时取消 host 上的会话）。 */
@@ -91,6 +93,8 @@ export declare class ExecRunner {
      * 这个循环活在 Host 里，页面关掉也不影响。
      */
     private awaitCompletion;
+    /** 尽力停掉会话；宿主不支持 cancel 时安静跳过。 */
+    private stopSession;
 }
 /** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */ export declare function execKey(todo: TodoItem): string;
 /** 投喂给 agent 的第一条消息：待办标题 + 附加指令 + 收尾要求。 */

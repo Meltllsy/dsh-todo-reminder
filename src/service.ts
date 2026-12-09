@@ -14,6 +14,9 @@ export interface TodoServiceConfig {
   tickMs?: number
 }
 
+/** 认领租期：窗口被直接关掉时，租期过后允许别的窗口重新认领这条提醒。 */
+const CLAIM_LEASE_MS = 10 * 60_000
+
 /** 默认调度间隔：5 秒。 */
 export const DEFAULT_TICK_MS = 5000
 
@@ -169,8 +172,13 @@ export class TodoService {
   claimReminder(reminderId: string): { ok: boolean; won: boolean; claimedAt?: number } {
     const reminder = this.doc.reminders.find((r) => r.id === reminderId)
     if (reminder === undefined) return { ok: false, won: false }
-    if (reminder.claimedAt !== undefined) return { ok: true, won: false, claimedAt: reminder.claimedAt }
-    reminder.claimedAt = Date.now()
+    const now = Date.now()
+    // 认领是租约而不是永久标记：抢到的窗口如果被直接关掉（toast 还没点），
+    // 提醒不能就此消失。超过租期的认领允许别人再抢。
+    if (reminder.claimedAt !== undefined && now - reminder.claimedAt < CLAIM_LEASE_MS) {
+      return { ok: true, won: false, claimedAt: reminder.claimedAt }
+    }
+    reminder.claimedAt = now
     this.flush()
     return { ok: true, won: true, claimedAt: reminder.claimedAt }
   }
@@ -331,10 +339,16 @@ export class TodoService {
     return this.doc.runs.filter((run) => run.startedAt >= from).length
   }
 
-  /** 同一幂等键是否已经跑过（running 或终态都算，绝不重复起跑）。 */
+  /**
+   * 同一幂等键的**最近一次**运行。必须取最新那条：失败后重跑会新增一条，
+   * 若取最旧的，重跑会永远被那条失败记录挡住。
+   */
   findRunByKey(key: string): ExecRun | undefined {
-    const run = this.doc.runs.find((r) => r.key === key)
-    return run === undefined ? undefined : { ...run }
+    for (let i = this.doc.runs.length - 1; i >= 0; i -= 1) {
+      const run = this.doc.runs[i]
+      if (run !== undefined && run.key === key) return { ...run }
+    }
+    return undefined
   }
 
   /** 某条待办的执行记录（新的在前）。 */

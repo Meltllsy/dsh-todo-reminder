@@ -7,7 +7,7 @@
  */
 
 import { t, tp, useT } from './i18n.ts'
-import { useEffect, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import { todoStore } from './todo-store.ts'
 import { STYLE_META } from './styles.ts'
 import { TodoDock } from './TodoDock.tsx'
@@ -133,10 +133,16 @@ export function ReminderLayer(): ReactElement {
   // 音频解锁：浏览器要求先有用户手势才允许出声，这里在首个手势时自动完成。
   useEffect(() => armSoundUnlock(), [])
 
+  // 处理过的提醒 id：`applyState` 每次都产出新的 settings 对象，effect 会重新
+  // 执行；没有这道闸门，同一条提醒会被反复响铃。
+  const handled = useRef<Set<string>>(new Set())
+
   // 新提醒 → 页面内提醒音。与标签页是否在前台无关，因此「开着 DSH 也能听见」。
   useEffect(() => {
-    if (freshReminders.length === 0 || !soundSettings.inPage) return
-    for (const reminder of freshReminders) {
+    const fresh = freshReminders.filter((reminder) => !handled.current.has(reminder.id))
+    if (fresh.length === 0 || !soundSettings.inPage) return
+    for (const reminder of fresh) {
+      handled.current.add(reminder.id)
       if (soundByStyle[reminder.style] === false) continue
       playSound(
         reminder.style,
@@ -179,10 +185,12 @@ export function ReminderLayer(): ReactElement {
 
   // 后台（切出）时，把新提醒转成系统原生通知（按样式决定是否响铃）。
   useEffect(() => {
-    if (freshReminders.length === 0) return
+    const fresh = freshReminders.filter((reminder) => !handled.current.has(reminder.id))
+    if (fresh.length === 0) return
     if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
     if (document.visibilityState !== 'hidden') return
-    for (const reminder of freshReminders) {
+    for (const reminder of fresh) {
+      handled.current.add(reminder.id)
       const meta = STYLE_META[reminder.style]
       try {
         new Notification(tp('{style}：{title}', { style: `${meta.icon} ${t(meta.label)}`, title: reminder.title }), {

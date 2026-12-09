@@ -32,17 +32,26 @@ function fold(line: string): string {
   return parts.join('\r\n ')
 }
 
-/** 转义 TEXT 值：反斜杠、分号、逗号、换行。 */
+/** 转义 TEXT 值：反斜杠、分号、逗号、换行（裸 CR 也要转，否则能注入属性）。 */
 function escapeText(value: string): string {
   return value
     .replace(/\\/g, '\\\\')
     .replace(/;/g, '\\;')
     .replace(/,/g, '\\,')
-    .replace(/\r?\n/g, '\\n')
+    .replace(/\r\n|\r|\n/g, '\\n')
 }
 
-/** 毫秒 → UTC 时间戳 `YYYYMMDDTHHMMSSZ`。 */
-function stamp(at: number): string {
+/** 可接受的时间范围：1970..2100 年，超出视为脏数据。 */
+const TIME_MIN = 0
+const TIME_MAX = 4102444800000 // 2100-01-01T00:00:00Z
+
+function validTime(at: number | undefined): at is number {
+  return typeof at === 'number' && Number.isFinite(at) && at >= TIME_MIN && at <= TIME_MAX
+}
+
+/** 毫秒 → UTC 时间戳 `YYYYMMDDTHHMMSSZ`；非法时间返回 undefined（宁可少一条，也不要生成 NaN）。 */
+function stamp(at: number): string | undefined {
+  if (!validTime(at)) return undefined
   const date = new Date(at)
   const pad = (value: number): string => String(value).padStart(2, '0')
   return `${date.getUTCFullYear()}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`
@@ -60,12 +69,17 @@ export function buildCalendar(todos: readonly TodoItem[], options: CalendarOptio
   for (const todo of todos) {
     if (todo.done || todo.dueAt === undefined) continue
     const start = stamp(todo.dueAt)
+    // 时间戳必须两头都合法；DTEND 比 DTSTART 晚 1 分钟 —— 零长度事件在
+    // 严格实现（部分 Exchange / Google 客户端）会被丢弃。
+    const end = start === undefined ? undefined : stamp(todo.dueAt + 60_000)
+    const nowStamp = stamp(now)
+    if (start === undefined || end === undefined || nowStamp === undefined) continue
     events.push(
       'BEGIN:VEVENT',
       `UID:${escapeText(todo.id)}@dsh-todo-reminder`,
-      `DTSTAMP:${stamp(now)}`,
+      `DTSTAMP:${nowStamp}`,
       `DTSTART:${start}`,
-      `DTEND:${start}`,
+      `DTEND:${end}`,
       `SUMMARY:${escapeText(todo.title)}`,
       ...(todo.note === '' ? [] : [`DESCRIPTION:${escapeText(todo.note)}`]),
       `CATEGORIES:${escapeText(todo.reminderStyle)}`,

@@ -1,7 +1,7 @@
 {
   "name": "dsh-todo-reminder",
-  "version": "0.5.0",
-  "description": "DSH 的全局个人待办：侧边栏面板 + 窗口右缘待办条 + 到期提醒（系统通知 / 自定义音效）+ 5 个 agent 工具。A global todo list and due-time reminders for DeepSeek Harness (DSH).",
+  "version": "0.5.1",
+  "description": "DSH 的全局个人待办：侧边栏面板 + 窗口右缘待办条 + 到期提醒（系统通知 / 自定义音效）+ 到期交给 agent 真去做 + 导出导入与日历订阅 + 8 个 agent 工具。A global todo list and due-time reminders for DeepSeek Harness (DSH).",
   "type": "module",
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
@@ -36,7 +36,7 @@
       "platform": "web"
     },
     "engines": {
-      "dsh": ">=0.2.0-rc.2"
+      "dsh": ">=0.2.2"
     }
   },
   "devDependencies": {
@@ -53,7 +53,7 @@
     "build:client": "tsdown",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.client.json",
     "prepack": "npm run build && npm run build:client",
-    "test": "node test/mig.test.mjs && node test/backup.test.mjs && node test/ics.test.mjs && node test/api.test.mjs && node test/exec.test.mjs",
+    "test": "node test/mig.test.mjs && node test/backup.test.mjs && node test/ics.test.mjs && node test/api.test.mjs && node test/exec.test.mjs && node test/security.test.mjs",
     "test:i18n": "node test/i18n-coverage.mjs",
     "check:compat": "node scripts/check-compat.mjs"
   },

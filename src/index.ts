@@ -9,7 +9,8 @@
  */
 
 import { DEFAULT_TICK_MS, TodoService, type TodoServiceConfig } from './service.js'
-import { makeTodoRoutes } from './routes.js'
+import { buildTodoRoutes } from './routes.js'
+import { makeGate, type ConnectionFace } from './guard.js'
 import { makeTodoTools } from './tools.js'
 import { ExecRunner, type SessionControllerLike } from './exec.js'
 
@@ -60,7 +61,10 @@ export function apply(ctx: TodoHostContext, config: TodoServiceConfig = {}): voi
 
   // 路由（含 SSE 事件流）：fiber dispose 自动注销。
   ctx.effect(() => {
-    const disposers = makeTodoRoutes(service, runner).map((route) => ctx.webServer.register(route))
+    // 宿主 exact 路由不走 /api 闸门，插件自己补一道：优先用宿主的 requestRejection，
+    // 没有该服务时退化成同源栅栏。
+    const gate = makeGate(() => ctx.get?.<ConnectionFace>('connection'))
+    const disposers = buildTodoRoutes(service, runner, gate).map((route) => ctx.webServer.register(route))
     return () => {
       for (const dispose of disposers) dispose()
     }

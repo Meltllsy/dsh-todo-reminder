@@ -15,6 +15,7 @@ import { appendFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { TodoService } from './service.js'
 import { todoHomeDir } from './store.js'
+import { consumeConfirmToken, issueConfirmToken } from './confirm.js'
 import { isExecPermission, MAX_RUNS_PER_DAY, type ExecRun, type TodoItem } from './types.js'
 
 /**
@@ -74,6 +75,8 @@ export interface ExecStartResult {
   error?: ExecError
   message?: string
   run?: ExecRun
+  /** `confirm-required` 时一并给出：界面拿它再发一次才算用户真点过。 */
+  confirmToken?: string
 }
 
 /** 一次执行的硬超时：超过就判失败并取消会话，不吊死。 */
@@ -92,7 +95,7 @@ export class ExecRunner {
   }
 
   /** 起跑：幂等键 + 单日上限 + 危险权限确认，三关都过才建会话。 */
-  async start(todoId: string, opts: { confirmed?: boolean; force?: boolean } = {}): Promise<ExecStartResult> {
+  async start(todoId: string, opts: { confirmToken?: string; force?: boolean } = {}): Promise<ExecStartResult> {
     const todo = this.deps.service.getTodo(todoId)
     if (todo === undefined) return { ok: false, error: 'not-found' }
     if (todo.done) return { ok: false, error: 'already-done' }
@@ -102,18 +105,28 @@ export class ExecRunner {
       // 看板目标留作后续；当前只有 session 路径是真实可用的。
       return { ok: false, error: 'no-exec-config', message: '暂只支持「会话」目标' }
     }
-    if (isExecPermission(config.permission) && config.permission === 'danger-full-access' && opts.confirmed !== true) {
-      return { ok: false, error: 'confirm-required', message: '该待办要求完全访问权限，需要先确认' }
+    // 危险权限：宿主签发一次性令牌，界面拿到令牌再回传，才算"用户点过"。
+    // 请求体里的布尔值谁都能伪造（包括模型自己调工具），不认。
+    if (config.permission === 'danger-full-access' && !consumeConfirmToken(opts.confirmToken, todoId)) {
+      return {
+        ok: false,
+        error: 'confirm-required',
+        message: '该待办标记为完全访问权限，需要你在界面上确认一次',
+        confirmToken: issueConfirmToken(todoId),
+      }
     }
     const controller = this.deps.getController()
     if (controller === undefined) return { ok: false, error: 'exec-unsupported', message: '当前 DSH 版本不支持后台执行' }
 
     const key = execKey(todo)
     const existing = this.deps.service.findRunByKey(key)
-    if (existing !== undefined && opts.force !== true) {
-      return existing.status === 'running'
-        ? { ok: false, error: 'already-running', run: existing }
-        : { ok: false, error: 'already-ran', run: existing }
+    if (existing !== undefined) {
+      // 正在跑：绝不允许并发（force 也不行）。
+      if (existing.status === 'running') return { ok: false, error: 'already-running', run: existing }
+      // 已经成功过：同一到期点不重复跑。
+      if (existing.status === 'done' && opts.force !== true) return { ok: false, error: 'already-ran', run: existing }
+      // 失败/取消过：允许再点一次 —— 文档承诺的"重开再点一次即可"。
+      // 旧记录保持原样留档，新记录会以同一 key 追加，查询取最新那条。
     }
     if (this.deps.service.runsToday() >= MAX_RUNS_PER_DAY) {
       return { ok: false, error: 'daily-limit', message: `今天已经跑了 ${MAX_RUNS_PER_DAY} 次，明天再来` }
@@ -185,7 +198,10 @@ export class ExecRunner {
         waitSignal,
       )
       if (waited.reason === 'timeout' && waited.state?.active !== false) {
-        this.deps.service.finishRun(runId, { status: 'failed', error: '执行超时（20 分钟），已放弃等待' })
+        // 超时必须真的把会话停掉：否则后台还在烧额度，而这条待办再点一次
+        // 又会起第二个会话，两个一起跑。
+        await this.stopSession(controller, sessionId)
+        this.deps.service.finishRun(runId, { status: 'failed', error: '执行超时（20 分钟），已取消会话' })
         return
       }
       const summary = extractSummary(waited.output)
@@ -193,11 +209,28 @@ export class ExecRunner {
         this.deps.service.finishRun(runId, { status: 'failed', error: '会话在等你回答，待办保持未完成', ...(summary === '' ? {} : { summary }) })
         return
       }
+      // 只有「静默了」才算成功：别的 reason 一律按失败处理，避免把用户中途取消
+      // 也写成已完成。
+      if (waited.reason !== 'idle') {
+        this.deps.service.finishRun(runId, { status: 'failed', error: `会话没有正常收尾（${String(waited.reason)}）`, ...(summary === '' ? {} : { summary }) })
+        return
+      }
       this.deps.service.complete(todo.id)
       this.deps.service.finishRun(runId, { status: 'done', ...(summary === '' ? {} : { summary }) })
     } catch (error) {
       traceFailure(runId, error)
+      await this.stopSession(this.deps.getController(), sessionId)
       this.deps.service.finishRun(runId, { status: 'failed', error: describe(error) })
+    }
+  }
+
+  /** 尽力停掉会话；宿主不支持 cancel 时安静跳过。 */
+  private async stopSession(controller: SessionControllerLike | undefined, sessionId: string): Promise<void> {
+    if (controller?.cancel === undefined) return
+    try {
+      await controller.cancel({ sessionId }, AbortSignal.timeout(30_000))
+    } catch {
+      // 会话可能已经结束：取消失败不影响本地记账。
     }
   }
 }

@@ -220,8 +220,7 @@ export function makeTodoTools(service: TodoService, runner?: ExecRunner): TodoTo
       properties: {
         id: { type: 'string', description: '待办 id' },
         title: { type: 'string', description: '或按标题匹配' },
-        confirmed: { type: 'boolean', description: '该待办要求完全访问权限时必须传 true（表示用户已确认）' },
-        force: { type: 'boolean', description: '同一到期点已经跑过时强制再跑一次，默认 false' },
+        force: { type: 'boolean', description: '同一到期点已经成功跑过时强制再跑一次，默认 false' },
       },
       required: [],
     },
@@ -231,7 +230,12 @@ export function makeTodoTools(service: TodoService, runner?: ExecRunner): TodoTo
       const a = asArgs(args)
       const todo = findTodo(service, a)
       if (todo === undefined) throw new Error('找不到该待办（请用 todo_list 查看 id 或标题）')
-      const result = await runner.start(todo.id, { confirmed: a.confirmed === true, force: a.force === true })
+      // 注意：这里没有「确认」参数。标注为完全访问权限的待办必须由用户在界面上
+      // 点一次，宿主签发的一次性令牌才认；模型自签等于绕过人工确认。
+      const result = await runner.start(todo.id, a.force === true ? { force: true } : {})
+      if (result.error === 'confirm-required') {
+        throw new Error('该待办标记为完全访问权限，需要在待办面板里点「交给 agent」确认一次；我无法代签。')
+      }
       if (!result.ok) throw new Error(`${result.error}${result.message === undefined ? '' : `：${result.message}`}`)
       return `已开始执行「${todo.title}」（run=${result.run?.id ?? '?'}，会话=${result.run?.sessionId ?? '创建中'}）；跑完会自动完成该待办。`
     },

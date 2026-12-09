@@ -203,7 +203,8 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
 
   const renderItem = (todo: TodoItem): ReactElement => {
     const meta = STYLE_META[todo.reminderStyle]
-    const lastRun = runs.find((r) => r.todoId === todo.id)
+    // runs 在最旧在前，取**最后**一条才是这次运行的记录;
+  const lastRun = [...runs].reverse().find((r) => r.todoId === todo.id)
     // 提前取成 const：闭包里只有 const 的窄化能被 TS 保住。
     const runSessionId = lastRun?.sessionId
     return (

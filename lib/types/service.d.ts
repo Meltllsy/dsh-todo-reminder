@@ -87,7 +87,10 @@ export declare class TodoService {
     getTodo(id: string): TodoItem | undefined;
     /** 今天（本地日）已经起跑的次数 —— 单日上限的计数口径。 */
     runsToday(now?: number): number;
-    /** 同一幂等键是否已经跑过（running 或终态都算，绝不重复起跑）。 */
+    /**
+     * 同一幂等键的**最近一次**运行。必须取最新那条：失败后重跑会新增一条，
+     * 若取最旧的，重跑会永远被那条失败记录挡住。
+     */
     findRunByKey(key: string): ExecRun | undefined;
     /** 某条待办的执行记录（新的在前）。 */
     runsFor(todoId: string): ExecRun[];

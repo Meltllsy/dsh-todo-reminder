@@ -14,6 +14,7 @@ import type { TodoService } from './service.js'
 import type { ExecRunner } from './exec.js'
 import { todoHomeDir } from './store.js'
 import { buildCalendar } from './ics.js'
+import { refuseUntrusted, type Gate } from './guard.js'
 import { coerceExecConfig, isReminderStyle, type DockSettings, type PushMessage, type ReminderStyle, type SoundSettings, type TodoAddInput, type TodoPatch } from './types.js'
 
 /** webServer 路由描述（局部类型，避免 host 运行时依赖 @deepseek-ai/dsh-host-webserver）。 */
@@ -216,7 +217,13 @@ function openDirRoute(): WebRoute {
         mkdirSync(dir, { recursive: true })
         // 跨平台：Windows 用资源管理器，macOS 用 open，Linux 用 xdg-open。
         const opener = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
-        spawn(opener, [dir], { detached: true, stdio: 'ignore' }).unref()
+        const child = spawn(opener, [dir], { detached: true, stdio: 'ignore' })
+        // 必须挂 error 监听：spawn 失败（命令不存在 / EACCES）会 emit 'error'，
+        // 没人接就是未捕获异常，直接把 host 进程带下去。
+        child.on('error', (error) => {
+          console.warn('[dsh-todo-reminder] 打开文件夹失败:', error.message)
+        })
+        child.unref()
         json(res, 200, { ok: true, dir })
       } catch (error) {
         json(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
@@ -308,6 +315,35 @@ function icsRoute(service: TodoService, path: string): WebRoute {
   }
 }
 
+/**
+ * 给路由套上闸门：宿主的 `/api` 闸门在 exact 路由之前就返回了，插件自己注册的
+ * exact 路由必须自行校验，否则本机任意进程（以及隧道暴露出去的公网）都能调用
+ * `exec/start` 起真实会话。闸门缺席时原样返回，保持老宿主的可用性。
+ */
+function gated(route: WebRoute, gate: Gate | undefined): WebRoute {
+  if (gate === undefined) return route
+  return {
+    ...route,
+    handler: (req: IncomingMessage, res: ServerResponse): void | Promise<void> => {
+      if (refuseUntrusted(gate, req, res)) return
+      return route.handler(req, res)
+    },
+  }
+}
+
+/** 把 `/api/todo/*` 同时挂到 `/api/todo-reminder/*`，两套前缀真正等价。 */
+function withAlias(routes: WebRoute[]): WebRoute[] {
+  const byPath = new Map<string, WebRoute>()
+  for (const route of routes) {
+    byPath.set(route.path, route)
+    if (route.path.startsWith(`${TODO_API_PREFIX}/`)) {
+      const alias = `${TODO_API_ALIAS}${route.path.slice(TODO_API_PREFIX.length)}`
+      if (!byPath.has(alias)) byPath.set(alias, { ...route, path: alias })
+    }
+  }
+  return [...byPath.values()]
+}
+
 /** 构建完整路由族。 */
 export function makeTodoRoutes(service: TodoService, runner?: ExecRunner): WebRoute[] {
   /** 执行能力不可用时的统一回答：不抛错，交给前端置灰。 */
@@ -318,7 +354,10 @@ export function makeTodoRoutes(service: TodoService, runner?: ExecRunner): WebRo
     ...([TODO_API_PREFIX, TODO_API_ALIAS] as const).map((prefix) => postRoute(`${prefix}/exec/start`, (body) => {
       if (runner === undefined) return unavailable
       const id = typeof body.id === 'string' ? body.id : ''
-      return runner.start(id, { confirmed: body.confirmed === true, force: body.force === true })
+      return runner.start(id, {
+        ...(typeof body.confirmToken === 'string' ? { confirmToken: body.confirmToken } : {}),
+        ...(body.force === true ? { force: true } : {}),
+      })
     })),
 
     ...([TODO_API_PREFIX, TODO_API_ALIAS] as const).map((prefix) => postRoute(`${prefix}/exec/cancel`, async (body) => {
@@ -327,7 +366,15 @@ export function makeTodoRoutes(service: TodoService, runner?: ExecRunner): WebRo
       return runner.cancel(runId)
     })),
 
-    ...([TODO_API_PREFIX, TODO_API_ALIAS] as const).map((prefix) => getRoute(`${prefix}/exec/runs`, () => ({ ok: true, runs: service.state().runs }))),
+    // `?id=` 只看某一条待办的运行记录（新的在前）；不带则给全量。
+    ...([TODO_API_PREFIX, TODO_API_ALIAS] as const).map((prefix) => ({
+      kind: 'exact' as const,
+      path: `${prefix}/exec/runs`,
+      handler: (req: IncomingMessage, res: ServerResponse): void => {
+        const id = queryParam(req.url ?? '', 'id')
+        json(res, 200, { ok: true, runs: id === undefined ? service.state().runs : service.runsFor(id) })
+      },
+    })),
   ]
 
   return [
@@ -445,4 +492,9 @@ export function makeTodoRoutes(service: TodoService, runner?: ExecRunner): WebRo
       return { ok: true, settings }
     }),
   ]
+}
+
+/** 对外入口：先补齐别名前缀，再统一套闸门。 */
+export function buildTodoRoutes(service: TodoService, runner?: ExecRunner, gate?: Gate): WebRoute[] {
+  return withAlias(makeTodoRoutes(service, runner)).map((route) => gated(route, gate))
 }

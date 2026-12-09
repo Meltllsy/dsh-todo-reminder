@@ -42,5 +42,7 @@ export declare function loadDocWithStatus(file?: string): {
 };
 /** 兼容入口：只要文档（告警由 loadDocWithStatus 提供）。 */
 export declare function loadDoc(file?: string): PersistedTodoDoc;
+/** 当前存储是否处于只读降级（供界面提示用）。 */
+export declare function readOnlyState(): string | undefined;
 /** 原子写持久化数据；失败返回告警文案（内存态照常工作，但界面必须看得见）。 */
 export declare function saveDoc(doc: PersistedTodoDoc, file?: string): string | undefined;

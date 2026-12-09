@@ -102,10 +102,22 @@ async function settled(service, runId, tries = 60) {
   const run = await settled(service, first.run.id)
   check('input-required 判失败', run?.status === 'failed' && String(run.error).includes('等你回答'))
   check('失败时待办保持未完成', service.getTodo(todo.id)?.done === false)
+  // 语义变更（0.5.0 修）：失败后允许直接重跑，不再要求 force —— 这正是
+  // 文档承诺的"重开再点一次即可"。
   const second = await runner.start(todo.id)
-  check('同一到期点幂等', second.ok === false && second.error === 'already-ran', JSON.stringify(second))
-  const forced = await runner.start(todo.id, { force: true })
-  check('force 可强制再跑', forced.ok === true)
+  check('失败后可直接重跑', second.ok === true && second.run.id !== run.id, JSON.stringify(second))
+  // 并发守卫单独验：用会一直挂住的 wait，让 run 保持 running。
+  {
+    const holding = fake({ hang: true })
+    const ctx2 = fresh(holding)
+    const slow = ctx2.service.add({ title: '挂住', exec: { target: 'session', prompt: 'x' } })
+    const first = await ctx2.runner.start(slow.id)
+    check('挂住的 run 处于 running', first.ok === true && first.run.status === 'running')
+    const again = await ctx2.runner.start(slow.id)
+    check('正在跑时拒绝并发', again.ok === false && again.error === 'already-running', JSON.stringify(again))
+    const forcedRun = await ctx2.runner.start(slow.id, { force: true })
+    check('force 也不越过 already-running', forcedRun.ok === false && forcedRun.error === 'already-running')
+  }
 }
 
 // ④ 危险权限要确认
@@ -116,8 +128,15 @@ async function settled(service, runId, tries = 60) {
   const denied = await runner.start(todo.id)
   check('未确认 → confirm-required', denied.ok === false && denied.error === 'confirm-required')
   check('未确认时没建会话', controller.calls.create === 0)
-  const allowed = await runner.start(todo.id, { confirmed: true })
-  check('确认后可跑', allowed.ok === true)
+  // 语义变更（0.5.0 修）：确认令牌由宿主签发、一次性；请求体里的布尔值不认。
+  const token = denied.confirmToken
+  check('拒绝时给出确认令牌', typeof token === 'string' && token.length > 0)
+  const forged = await runner.start(todo.id, { confirmed: true })
+  check('伪造 confirmed 不认', forged.ok === false && forged.error === 'confirm-required')
+  const allowed = await runner.start(todo.id, { confirmToken: token })
+  check('带令牌才可跑', allowed.ok === true)
+  const replay = await runner.start(todo.id, { confirmToken: token })
+  check('令牌不能重放', replay.ok === false)
 }
 
 // ⑤ 单日上限 20
