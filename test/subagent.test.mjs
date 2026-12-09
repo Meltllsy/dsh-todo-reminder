@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TodoService } from '../lib/service.js'
 import { ExecRunner, pickProvider } from '../lib/exec.js'
+process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'dsh-home-'))
+// TODO_TEST_HOME
 
 let pass = 0
 const fails = []
