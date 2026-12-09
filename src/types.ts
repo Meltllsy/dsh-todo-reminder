@@ -139,6 +139,11 @@ export interface TodoSettings {
   sound: SoundSettings
   /** 右侧常驻 Dock。 */
   dock: DockSettings
+  /**
+   * 「待办执行」锚点会话 id：每次执行都建成它的 subagent 会话，
+   * 侧边栏顶层只会多这一条，而不是每次执行多一条。
+   */
+  execAnchorSessionId?: string
 }
 
 export const DEFAULT_TODO_SETTINGS: TodoSettings = {

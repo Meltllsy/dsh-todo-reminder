@@ -153,6 +153,10 @@ function normalizeSettings(raw: unknown): TodoSettings {
     if (typeof dock.showNext === 'boolean') base.dock.showNext = dock.showNext
   }
 
+  if (typeof record.execAnchorSessionId === 'string' && record.execAnchorSessionId !== '') {
+    base.execAnchorSessionId = record.execAnchorSessionId
+  }
+
   return base
 }
 

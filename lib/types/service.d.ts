@@ -18,6 +18,8 @@ export interface TodoSettingsPatch {
     snoozeMinutes?: number[];
     sound?: Partial<SoundSettings>;
     dock?: Partial<DockSettings>;
+    /** 传入锚点会话 id；空串表示清掉（下次执行会重新建一条）。 */
+    execAnchorSessionId?: string;
 }
 export declare class TodoService {
     private doc;

@@ -2,6 +2,18 @@
 
 本项目遵循[语义化版本](https://semver.org/lang/zh-CN/)；破坏性变更以 `!` 标注。
 
+## 0.5.2 — 2026-12-10
+
+执行不再「每跑一次多一条顶层会话」。
+
+### 变更
+
+- **执行改走宿主官方的 subagent 通道**：`ctx.subagents.startActivation()`（`provider: spawn`）把待办跑成一个子任务，挂在一条固定的「待办执行」锚点会话下。之前用 `sessionController.create({ origin:'subagent' })` 自造子会话，`prompt` 会被宿主守卫挡回来（`session "…" is owned by subagent routing`）—— 那个口子是留给 `subagents` 投递的。
+- **结果直接来自 `activation.result`**：不用再轮询会话，`stopReason === 'completed'` 才算成功，摘要取子任务最后一段正文；失败保留诊断（`diagnostic`）写进 run.error，待办保持未完成。
+- **激活失败自动退回顶层会话**：没有 `subagents` 服务（老版本 DSH）、锚点没有活体 Agent、provider 缺失、或 `startActivation` 抛错时，退回原来的 `sessionController` 路径，功能不因一条非关键路径失效。失败现场写 `exec-trace.log`。
+- 锚点会话记在 `settings.execAnchorSessionId`，跨重启复用；建完尝试改名为「待办执行」，改名失败不影响执行。
+- 自检新增 `test/subagent.test.mjs`（27 条）：provider 选择、成功回写、失败不回写、激活失败退回、无服务降级、幂等。
+
 ## 0.5.1 — 2026-12-09
 
 这一版没有新功能，是把 0.5.0 里「文档承诺了、代码没做到」的地方补上（三份对抗性审查的产物）。

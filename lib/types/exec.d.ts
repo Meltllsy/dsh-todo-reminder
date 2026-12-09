@@ -48,6 +48,61 @@ export interface SessionControllerLike {
     cancel?(input: {
         sessionId: string;
     }, signal?: AbortSignal): Promise<unknown>;
+    /** 宿主支持给会话改名时用它把锚点会话标成「待办执行」。 */
+    rename?(input: {
+        sessionId: string;
+        title: string;
+    }, signal?: AbortSignal): Promise<unknown>;
+}
+/**
+ * `ctx.get('agents')` 的最小面：拿到锚点会话的**活体 Agent**。
+ *
+ * 为什么不能只 create：`SessionCreateRequest` 没有权限 / 模型字段，
+ * 而 `sessionController.prompt` 对 `origin:'subagent'` 的会话有守卫
+ * （`session "…" is owned by subagent routing`），自己造的 subagent 会话
+ * 驱动不了。正确的驱动入口是 `ctx.subagents.startActivation()`，
+ * 而它要一个**活着的 parent Agent**——所以这里只保留 `get`。
+ */
+export interface AgentsLike {
+    get?(id: string): {
+        id: string;
+    } | undefined;
+}
+/** `wait` 之后的收尾结果。 */
+export interface SubagentResultLike {
+    output?: readonly unknown[];
+    stopReason?: string;
+    diagnostic?: string;
+}
+/** 一次 subagent 激活（`ctx.subagents.startActivation` 的返回值）。 */
+export interface SubagentActivationLike {
+    childId: string;
+    name?: string;
+    messageId?: string;
+    result: Promise<SubagentResultLike>;
+    dispose(): Promise<void>;
+}
+/**
+ * `ctx.get('subagents')` 的最小面：把待办当成一次真正的 subagent 任务跑。
+ * `result` 在子会话结束后兑现，直接给我们结论，不用再轮询会话。
+ */
+export interface SubagentsLike {
+    getProvider?(name: string): {
+        name: string;
+    } | undefined;
+    startActivation(spec: {
+        provider: string;
+        label: string;
+        prompt: Array<{
+            type: 'text';
+            text: string;
+        }>;
+        parent: unknown;
+        signal: AbortSignal;
+        delivery: 'parent' | 'caller';
+        cwd?: string;
+        agentPreset?: string;
+    }): Promise<SubagentActivationLike>;
 }
 /** `wait` 的返回值（只取我们真正用到的字段）。 */
 export interface ExecWaitValue {
@@ -61,6 +116,10 @@ export interface ExecDeps {
     service: TodoService;
     /** 惰性取 host 服务：老版本 DSH 上没有，取到 undefined 就走降级。 */
     getController(): SessionControllerLike | undefined;
+    /** `ctx.get('subagents')`：有它才能把执行跑成 subagent（0.2.2+ 的官方投递通道）。 */
+    getSubagents?(): SubagentsLike | undefined;
+    /** `ctx.get('agents')`：拿到锚点会话的活体 Agent 给 subagents 当 parent。 */
+    getAgents?(): AgentsLike | undefined;
 }
 export type ExecError = 'not-found' | 'already-done' | 'no-exec-config' | 'confirm-required' | 'already-running' | 'already-ran' | 'daily-limit' | 'exec-unsupported' | 'start-failed';
 export interface ExecStartResult {
@@ -82,6 +141,21 @@ export declare class ExecRunner {
         confirmToken?: string;
         force?: boolean;
     }): Promise<ExecStartResult>;
+    /**
+     * 用官方 subagent 通道起一次执行。返回 undefined = 这条路走不通（没有锚点
+     * 活体 Agent / 没有可用 provider / 宿主拒绝），调用方退回顶层会话。
+     */
+    private startActivation;
+    /**
+     * 等 subagent 跑完：成功 → 待办置完成 + 写摘要；其它 → 保持未完成。
+     * 结果由 activation.result 直接兑现，不用再轮询会话。
+     */
+    private awaitActivation;
+    /**
+     * 取「待办执行」锚点会话：记在 settings 里，跨重启复用；没有就建一条并改名。
+     * 改名失败不影响功能（只是外壳里显示成"新会话"）。
+     */
+    private ensureAnchor;
     /** 取消一次执行（同时取消 host 上的会话）。 */
     cancel(runId: string): Promise<{
         ok: boolean;
@@ -96,7 +170,13 @@ export declare class ExecRunner {
     /** 尽力停掉会话；宿主不支持 cancel 时安静跳过。 */
     private stopSession;
 }
-/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */ export declare function execKey(todo: TodoItem): string;
+/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */
+export declare function execKey(todo: TodoItem): string;
+/**
+ * 挑一个 subagent provider：优先 `spawn`（干净子会话，不继承父上下文），
+ * 没有就退 `fork`。两个都不在 = 这台机器没装 subagent 插件，走退路。
+ */
+export declare function pickProvider(subagents: SubagentsLike): string | undefined;
 /** 投喂给 agent 的第一条消息：待办标题 + 附加指令 + 收尾要求。 */
 export declare function buildPrompt(todo: TodoItem): string;
 /** 从 `wait().output` 里抽最后一段助手正文：结构优先，形状不认识才退回宽递归。 */

@@ -111,6 +111,11 @@ export interface TodoSettings {
     sound: SoundSettings;
     /** 右侧常驻 Dock。 */
     dock: DockSettings;
+    /**
+     * 「待办执行」锚点会话 id：每次执行都建成它的 subagent 会话，
+     * 侧边栏顶层只会多这一条，而不是每次执行多一条。
+     */
+    execAnchorSessionId?: string;
 }
 export declare const DEFAULT_TODO_SETTINGS: TodoSettings;
 /** 清洗分钟数列表：只留 1..1440 的整数、去重、升序、限长 8。空返回空数组。 */

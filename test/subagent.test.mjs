@@ -1,0 +1,180 @@
+/**
+ * subagent 承载路径自检（host 半，不需要真 DSH）：
+ * 验证「待办 → ctx.subagents.startActivation → 结果回写」这条路，
+ * 以及激活失败时**自动退回顶层会话**，不让执行整体挂掉。
+ * 跑法：node test/subagent.test.mjs
+ */
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { TodoService } from '../lib/service.js'
+import { ExecRunner, pickProvider } from '../lib/exec.js'
+
+let pass = 0
+const fails = []
+function check(name, ok, detail = '') {
+  if (ok) {
+    pass += 1
+    return
+  }
+  fails.push(name + (detail ? ' :: ' + detail : ''))
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'todo-subagent-'))
+let fileNo = 0
+
+/** 假 sessionController：只用来建锚点和「退路」路径。 */
+function fakeController() {
+  const calls = { create: 0, prompt: 0, rename: 0 }
+  return {
+    calls,
+    async create(_input, signal) {
+      signal?.throwIfAborted?.()
+      calls.create += 1
+      return { sessionId: 'anchor-1' }
+    },
+    async prompt(input, signal) {
+      signal?.throwIfAborted?.()
+      calls.prompt += 1
+      return { accepted: true }
+    },
+    async wait() {
+      return { reason: 'idle', state: { active: false }, output: [{ type: 'text', text: '退路跑完了' }] }
+    },
+    async rename() {
+      calls.rename += 1
+      return {}
+    },
+  }
+}
+
+/** 假 subagents：activation.result 由用例决定兑现什么。 */
+function fakeSubagents({ providers = ['spawn'], result = { stopReason: 'completed', output: [{ type: 'text', text: 'src 下最大的 5 个文件是 a,b,c' }] }, rejectStart = false } = {}) {
+  const calls = { start: 0, dispose: 0, spec: undefined }
+  return {
+    calls,
+    getProvider(name) {
+      return providers.includes(name) ? { name } : undefined
+    },
+    async startActivation(spec) {
+      calls.start += 1
+      calls.spec = spec
+      if (rejectStart) throw new Error('startActivation boom')
+      return {
+        childId: 'child-1',
+        result: Promise.resolve(result),
+        async dispose() {
+          calls.dispose += 1
+        },
+      }
+    },
+  }
+}
+
+function makeRunner({ subagents, controller = fakeController(), agent = { id: 'anchor-1' } } = {}) {
+  const file = join(dir, 'todos-' + fileNo++ + '.json')
+  const service = new TodoService(file)
+  const runner = new ExecRunner({
+    service,
+    getController: () => controller,
+    ...(subagents === undefined ? {} : { getSubagents: () => subagents }),
+    getAgents: () => ({
+      get: (id) => (agent !== undefined && agent.id === id ? agent : undefined),
+    }),
+  })
+  return { service, runner, controller }
+}
+
+/** 等一次 awaitActivation 收尾（它挂在 void 上，不在 start() 里 await）。 */
+async function settle(service, runId, want = 'done') {
+  for (let i = 0; i < 200; i += 1) {
+    const run = service.state().runs.find((r) => r.id === runId)
+    if (run !== undefined && run.status !== 'running') return run
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  return service.state().runs.find((r) => r.id === runId)
+}
+
+// ① provider 选择：spawn 优先，其次 fork，都没有就返回 undefined
+check('有 spawn 就选 spawn', pickProvider(fakeSubagents({ providers: ['fork', 'spawn'] })) === 'spawn')
+check('没有 spawn 退 fork', pickProvider(fakeSubagents({ providers: ['fork'] })) === 'fork')
+check('一个都没有 → undefined', pickProvider(fakeSubagents({ providers: [] })) === undefined)
+check('没有 getProvider 时按 spawn 试', pickProvider({}) === 'spawn')
+
+// ② 成功路径：走 subagent，不建顶层会话，待办置完成并写摘要
+{
+  const subagents = fakeSubagents()
+  const { service, runner, controller } = makeRunner({ subagents })
+  const todo = service.add({ title: '列出 src 下最大的 5 个文件', exec: { target: 'session', prompt: '只看 src' } })
+  const started = await runner.start(todo.id)
+  check('subagent 路径启动成功', started.ok === true, JSON.stringify(started))
+  check('会话 id 来自 activation.childId', started.run?.sessionId === 'child-1', String(started.run?.sessionId))
+  check('只建了一条锚点会话（没有额外顶层会话）', controller.calls.create === 1, String(controller.calls.create))
+  check('没有走 controller.prompt', controller.calls.prompt === 0, String(controller.calls.prompt))
+  check('provider 传到 spawn', subagents.calls.spec?.provider === 'spawn')
+  check('投喂的是待办正文', String(subagents.calls.spec?.prompt?.[0]?.text ?? '').includes('列出 src'), String(subagents.calls.spec?.prompt?.[0]?.text))
+  check('parent 是活体 Agent', subagents.calls.spec?.parent?.id === 'anchor-1')
+  const run = await settle(service, started.run.id)
+  check('跑完记 done', run?.status === 'done', String(run?.status))
+  check('摘要取自 result.output', String(run?.summary ?? '').includes('最大的 5 个文件'), String(run?.summary))
+  check('待办被勾完成', service.state().todos.find((t) => t.id === todo.id)?.done === true)
+  check('activation 用完释放', subagents.calls.dispose === 1, String(subagents.calls.dispose))
+}
+
+// ③ 子任务失败：待办保持未完成，错误里带诊断
+{
+  const subagents = fakeSubagents({ result: { stopReason: 'error', diagnostic: '模型返回 400', output: [] } })
+  const { service, runner } = makeRunner({ subagents })
+  const todo = service.add({ title: '会失败的活', exec: { target: 'session', prompt: 'x' } })
+  const started = await runner.start(todo.id)
+  const run = await settle(service, started.run.id)
+  check('非 completed 判失败', run?.status === 'failed', String(run?.status))
+  check('错误里带 diagnostic', String(run?.error ?? '').includes('模型返回 400'), String(run?.error))
+  check('失败时待办仍未完成', service.state().todos.find((t) => t.id === todo.id)?.done === false)
+}
+
+// ④ 激活失败 → 自动退回顶层会话，执行照常完成
+{
+  const subagents = fakeSubagents({ rejectStart: true })
+  const { service, runner, controller } = makeRunner({ subagents })
+  const todo = service.add({ title: '激活炸了也要跑', exec: { target: 'session', prompt: 'x' } })
+  const started = await runner.start(todo.id)
+  check('stub 失败后仍然启动成功', started.ok === true, JSON.stringify(started))
+  check('退路建了顶层会话', controller.calls.prompt === 1, String(controller.calls.prompt))
+  check('会话 id 来自 controller.create', started.run?.sessionId === 'anchor-1', String(started.run?.sessionId))
+  const run = await settle(service, started.run.id)
+  check('退路也能跑完', run?.status === 'done', String(run?.status))
+  check('退路摘要来自 wait.output', String(run?.summary ?? '').includes('退路跑完了'), String(run?.summary))
+}
+
+// ⑤ 没有 subagents 服务（老版本 DSH）：直接走退路
+{
+  const { service, runner, controller } = makeRunner({ subagents: undefined })
+  const todo = service.add({ title: '老宿主', exec: { target: 'session', prompt: 'x' } })
+  const started = await runner.start(todo.id)
+  check('无 subagents 时照常启动', started.ok === true)
+  check('无 subagents 时走顶层会话', controller.calls.prompt === 1, String(controller.calls.prompt))
+}
+
+// ⑥ 幂等：跑成功后同一条待办不会再跑一次
+// （先被「已完成」挡住；`already-ran` 那道闸留给"跑完但没勾完成"的旧数据）
+{
+  const subagents = fakeSubagents()
+  const { service, runner } = makeRunner({ subagents })
+  const todo = service.add({ title: '只跑一次', dueAt: 1_800_000_000_000, exec: { target: 'session', prompt: 'x' } })
+  const first = await runner.start(todo.id)
+  await settle(service, first.run.id)
+  const second = await runner.start(todo.id)
+  check(
+    '第二次被挡下（已完成）',
+    second.ok === false && (second.error === 'already-done' || second.error === 'already-ran'),
+    JSON.stringify(second),
+  )
+  check('只起了一次 activation', subagents.calls.start === 1, String(subagents.calls.start))
+}
+
+if (fails.length > 0) {
+  console.error('❌ 失败 ' + fails.length + ' 条：')
+  for (const f of fails) console.error(' - ' + f)
+}
+console.log(pass + '/' + (pass + fails.length) + ' 通过')

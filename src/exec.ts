@@ -44,6 +44,55 @@ export interface SessionControllerLike {
     signal?: AbortSignal,
   ): Promise<ExecWaitValue>
   cancel?(input: { sessionId: string }, signal?: AbortSignal): Promise<unknown>
+  /** 宿主支持给会话改名时用它把锚点会话标成「待办执行」。 */
+  rename?(input: { sessionId: string; title: string }, signal?: AbortSignal): Promise<unknown>
+}
+
+/**
+ * `ctx.get('agents')` 的最小面：拿到锚点会话的**活体 Agent**。
+ *
+ * 为什么不能只 create：`SessionCreateRequest` 没有权限 / 模型字段，
+ * 而 `sessionController.prompt` 对 `origin:'subagent'` 的会话有守卫
+ * （`session "…" is owned by subagent routing`），自己造的 subagent 会话
+ * 驱动不了。正确的驱动入口是 `ctx.subagents.startActivation()`，
+ * 而它要一个**活着的 parent Agent**——所以这里只保留 `get`。
+ */
+export interface AgentsLike {
+  get?(id: string): { id: string } | undefined
+}
+
+/** `wait` 之后的收尾结果。 */
+export interface SubagentResultLike {
+  output?: readonly unknown[]
+  stopReason?: string
+  diagnostic?: string
+}
+
+/** 一次 subagent 激活（`ctx.subagents.startActivation` 的返回值）。 */
+export interface SubagentActivationLike {
+  childId: string
+  name?: string
+  messageId?: string
+  result: Promise<SubagentResultLike>
+  dispose(): Promise<void>
+}
+
+/**
+ * `ctx.get('subagents')` 的最小面：把待办当成一次真正的 subagent 任务跑。
+ * `result` 在子会话结束后兑现，直接给我们结论，不用再轮询会话。
+ */
+export interface SubagentsLike {
+  getProvider?(name: string): { name: string } | undefined
+  startActivation(spec: {
+    provider: string
+    label: string
+    prompt: Array<{ type: 'text'; text: string }>
+    parent: unknown
+    signal: AbortSignal
+    delivery: 'parent' | 'caller'
+    cwd?: string
+    agentPreset?: string
+  }): Promise<SubagentActivationLike>
 }
 
 /** `wait` 的返回值（只取我们真正用到的字段）。 */
@@ -57,6 +106,10 @@ export interface ExecDeps {
   service: TodoService
   /** 惰性取 host 服务：老版本 DSH 上没有，取到 undefined 就走降级。 */
   getController(): SessionControllerLike | undefined
+  /** `ctx.get('subagents')`：有它才能把执行跑成 subagent（0.2.2+ 的官方投递通道）。 */
+  getSubagents?(): SubagentsLike | undefined
+  /** `ctx.get('agents')`：拿到锚点会话的活体 Agent 给 subagents 当 parent。 */
+  getAgents?(): AgentsLike | undefined
 }
 
 export type ExecError =
@@ -84,6 +137,9 @@ const EXEC_TIMEOUT_MS = 20 * 60_000
 
 /** 摘要长度上限（Dock 只有一行）。 */
 const SUMMARY_LIMIT = 240
+
+/** 锚点会话的标题：所有执行会话都挂在它下面。 */
+const ANCHOR_TITLE = '待办执行'
 
 /** 调度执行器。 */
 export class ExecRunner {
@@ -134,9 +190,21 @@ export class ExecRunner {
 
     const run = this.deps.service.beginRun({ todoId: todo.id, title: todo.title, key })
     try {
-      // 一个 run 一条取消信号：超时由 wait 的 timeoutMs 管，这条信号只用于
-      // 满足宿主"方法必须收到 signal"的契约。
+      // 一个 run 一条取消信号：超时另有定时器守着，这条信号只用于满足宿主
+      // "方法必须收到 signal"的契约。
       const signal = AbortSignal.timeout(EXEC_TIMEOUT_MS)
+      const subagents = this.deps.getSubagents?.()
+      if (subagents !== undefined) {
+        // 首选路径：官方 subagent 投递通道。子会话挂在锚点会话下，
+        // 侧边栏顶层只多一条；结束结果直接由 activation.result 给出。
+        const activation = await this.startActivation(subagents, controller, config, todo, signal)
+        if (activation !== undefined) {
+          this.deps.service.attachRunSession(run.id, activation.childId)
+          void this.awaitActivation(run.id, todo, activation)
+          return { ok: true, run: { ...run, sessionId: activation.childId } }
+        }
+      }
+      // 退路：顶层会话（老版本 DSH 没有 subagents，或激活失败）。
       const created = await controller.create(
         {
           ...(config.workspaceId === undefined ? {} : { workspaceId: config.workspaceId }),
@@ -144,24 +212,137 @@ export class ExecRunner {
         },
         signal,
       )
-      this.deps.service.attachRunSession(run.id, created.sessionId)
+      const sessionId = created.sessionId
+      this.deps.service.attachRunSession(run.id, sessionId)
       await controller.prompt(
         {
           requestId: `todo-exec-${randomUUID()}`,
-          sessionId: created.sessionId,
+          sessionId,
           mode: 'queue',
           content: [{ type: 'text', text: buildPrompt(todo) }],
           clientTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
         signal,
       )
-      void this.awaitCompletion(run.id, created.sessionId, todo)
-      return { ok: true, run: { ...run, sessionId: created.sessionId } }
+      void this.awaitCompletion(run.id, sessionId, todo)
+      return { ok: true, run: { ...run, sessionId } }
     } catch (error) {
       const message = describe(error)
       this.deps.service.finishRun(run.id, { status: 'failed', error: message })
       return { ok: false, error: 'start-failed', message }
     }
+  }
+
+  /**
+   * 用官方 subagent 通道起一次执行。返回 undefined = 这条路走不通（没有锚点
+   * 活体 Agent / 没有可用 provider / 宿主拒绝），调用方退回顶层会话。
+   */
+  private async startActivation(
+    subagents: SubagentsLike,
+    controller: SessionControllerLike,
+    config: NonNullable<TodoItem['exec']>,
+    todo: TodoItem,
+    signal: AbortSignal,
+  ): Promise<SubagentActivationLike | undefined> {
+    const agents = this.deps.getAgents?.()
+    if (agents?.get === undefined) return undefined
+    const provider = pickProvider(subagents)
+    if (provider === undefined) return undefined
+    try {
+      const anchorId = await this.ensureAnchor(controller, config, signal)
+      const parent = agents.get(anchorId)
+      if (parent === undefined) {
+        traceFailure('subagent-anchor', new Error(`锚点会话 ${anchorId} 没有活体 Agent`))
+        return undefined
+      }
+      const activation = await subagents.startActivation({
+        provider,
+        label: ANCHOR_TITLE,
+        prompt: [{ type: 'text', text: buildPrompt(todo) }],
+        parent,
+        signal,
+        delivery: 'parent',
+        ...(config.presetId === undefined ? {} : { agentPreset: config.presetId }),
+      })
+      // 子任务的 cwd 由锚点会话带：新建锚点时已经按待办配置选过工作区。
+      return activation
+    } catch (error) {
+      traceFailure('subagent-activation', error)
+      return undefined
+    }
+  }
+
+  /**
+   * 等 subagent 跑完：成功 → 待办置完成 + 写摘要；其它 → 保持未完成。
+   * 结果由 activation.result 直接兑现，不用再轮询会话。
+   */
+  private async awaitActivation(runId: string, todo: TodoItem, activation: SubagentActivationLike): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), EXEC_TIMEOUT_MS)
+      })
+      const settled = await Promise.race([
+        activation.result.then((result) => ({ kind: 'result' as const, result })),
+        timeout,
+      ])
+      if (settled === 'timeout') {
+        await this.stopSession(this.deps.getController(), activation.childId)
+        this.deps.service.finishRun(runId, { status: 'failed', error: '执行超时（20 分钟），已取消会话' })
+        return
+      }
+      const result = settled.result
+      const summary = extractSummary(result.output)
+      if (result.stopReason !== 'completed') {
+        const why = result.diagnostic ?? result.stopReason ?? 'unknown'
+        this.deps.service.finishRun(runId, {
+          status: 'failed',
+          error: `子任务没有正常完成（${why}）`,
+          ...(summary === '' ? {} : { summary }),
+        })
+        return
+      }
+      this.deps.service.complete(todo.id)
+      this.deps.service.finishRun(runId, { status: 'done', ...(summary === '' ? {} : { summary }) })
+    } catch (error) {
+      traceFailure(runId, error)
+      await this.stopSession(this.deps.getController(), activation.childId)
+      this.deps.service.finishRun(runId, { status: 'failed', error: describe(error) })
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+      try {
+        await activation.dispose()
+      } catch {
+        // 释放失败不影响记账。
+      }
+    }
+  }
+
+  /**
+   * 取「待办执行」锚点会话：记在 settings 里，跨重启复用；没有就建一条并改名。
+   * 改名失败不影响功能（只是外壳里显示成"新会话"）。
+   */
+  private async ensureAnchor(
+    controller: SessionControllerLike,
+    config: TodoItem['exec'],
+    signal: AbortSignal,
+  ): Promise<string> {
+    const cached = this.deps.service.state().settings.execAnchorSessionId
+    if (cached !== undefined && cached !== '') return cached
+    const created = await controller.create(
+      {
+        ...(config?.workspaceId === undefined ? {} : { workspaceId: config.workspaceId }),
+        ...(config?.presetId === undefined ? {} : { agentPreset: config.presetId }),
+      },
+      signal,
+    )
+    this.deps.service.setSettings({ execAnchorSessionId: created.sessionId })
+    try {
+      await controller.rename?.({ sessionId: created.sessionId, title: ANCHOR_TITLE }, signal)
+    } catch {
+      // 宿主没有 rename 或改名失败：不影响执行。
+    }
+    return created.sessionId
   }
 
   /** 取消一次执行（同时取消 host 上的会话）。 */
@@ -250,8 +431,26 @@ function traceFailure(runId: string, error: unknown): void {
   }
 }
 
-/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */export function execKey(todo: TodoItem): string {
+/** 幂等键：同一待办 + 同一到期点只跑一次；改过提醒时间就是新的一次。 */
+export function execKey(todo: TodoItem): string {
   return `${todo.id}@${todo.dueAt ?? todo.createdAt}`
+}
+
+/**
+ * 挑一个 subagent provider：优先 `spawn`（干净子会话，不继承父上下文），
+ * 没有就退 `fork`。两个都不在 = 这台机器没装 subagent 插件，走退路。
+ */
+export function pickProvider(subagents: SubagentsLike): string | undefined {
+  const get = subagents.getProvider
+  if (get === undefined) return 'spawn'
+  for (const name of ['spawn', 'fork']) {
+    try {
+      if (get.call(subagents, name) !== undefined) return name
+    } catch {
+      // 有些实现会抛：当作没有这个 provider。
+    }
+  }
+  return undefined
 }
 
 /** 投喂给 agent 的第一条消息：待办标题 + 附加指令 + 收尾要求。 */

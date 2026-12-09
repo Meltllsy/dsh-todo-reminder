@@ -28,6 +28,8 @@ export interface TodoSettingsPatch {
   snoozeMinutes?: number[]
   sound?: Partial<SoundSettings>
   dock?: Partial<DockSettings>
+  /** 传入锚点会话 id；空串表示清掉（下次执行会重新建一条）。 */
+  execAnchorSessionId?: string
 }
 
 export class TodoService {
@@ -216,6 +218,10 @@ export class TodoService {
       const dock = patch.dock
       if (typeof dock.enabled === 'boolean') this.doc.settings.dock.enabled = dock.enabled
       if (typeof dock.showNext === 'boolean') this.doc.settings.dock.showNext = dock.showNext
+    }
+    if (typeof patch.execAnchorSessionId === 'string') {
+      if (patch.execAnchorSessionId === '') delete this.doc.settings.execAnchorSessionId
+      else this.doc.settings.execAnchorSessionId = patch.execAnchorSessionId
     }
     this.flush()
     return this.settings()
