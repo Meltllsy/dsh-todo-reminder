@@ -201,9 +201,9 @@ class TodoStore {
 
   /**
    * 把待办交给 agent：host 上起会话，浏览器关着也照跑。
-   * 权限高于会话默认时先返回 `confirm-required`，由调用方确认后再带 confirmed 重试。
+   * 权限高于会话默认时先返回 `confirm-required` 并附带一次性令牌，确认后再带令牌重试。
    */
-  async startExec(id: string, options: { confirmed?: boolean } = {}): Promise<{ ok: boolean, error?: string }> {
+  async startExec(id: string, options: { confirmToken?: string } = {}): Promise<{ ok: boolean, error?: string, confirmToken?: string }> {
     const result = await todoApi.startExec(id, options)
     await this.refresh()
     return result

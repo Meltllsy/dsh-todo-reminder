@@ -176,7 +176,7 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
     }
   }
 
-  /** 交给 agent：权限高于会话默认时先确认一次，再带 confirmed 重试。 */
+  /** 交给 agent：权限高于会话默认时先确认一次，再带一次性令牌重试。 */
   const runExec = async (id: string): Promise<void> => {
     const first = await todoStore.startExec(id)
     if (first.ok) {
@@ -185,7 +185,7 @@ export function TodoPanel(props: { onClose?: () => void }): ReactElement {
     }
     if (first.error === 'confirm-required') {
       if (!window.confirm(t('这次执行要的权限高于当前会话默认，确认继续？执行会消耗 API 额度。'))) return
-      const second = await todoStore.startExec(id, { confirmed: true })
+      const second = await todoStore.startExec(id, { confirmToken: first.confirmToken })
       setDataNote(second.ok
         ? t('已交给 agent，跑完会自动完成并写摘要')
         : tp('执行未能启动：{error}', { error: second.error ?? '' }))

@@ -58,8 +58,11 @@ export const todoApi = {
   /** 日历订阅地址（系统日历「添加日历 → 订阅 URL」）。 */
   calendarUrl: (): string => new URL('/api/todo/calendar.ics', window.location.origin).toString(),
   /** 交给 agent 执行：host 上起会话并回写结果（浏览器关着也照跑）。 */
-  startExec: (id: string, options: { confirmed?: boolean } = {}) =>
-    todoFetch<{ ok: boolean, error?: string, run?: ExecRun }>('/api/todo/exec/start', { id, confirmed: options.confirmed }),
+  startExec: (id: string, options: { confirmToken?: string } = {}) =>
+    todoFetch<{ ok: boolean, error?: string, confirmToken?: string, run?: ExecRun }>('/api/todo/exec/start', {
+      id,
+      ...(options.confirmToken === undefined ? {} : { confirmToken: options.confirmToken }),
+    }),
   cancelExec: (runId: string) =>
     todoFetch<{ ok: boolean, error?: string, run?: ExecRun }>('/api/todo/exec/cancel', { runId }),
   execRuns: (id?: string) =>

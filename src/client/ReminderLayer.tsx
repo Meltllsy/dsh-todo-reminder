@@ -36,7 +36,7 @@ function ReminderToast({ reminder, snoozeMinutes }: { reminder: ReminderEvent; s
     }
     if (first.error === 'confirm-required') {
       if (!window.confirm(t('这次执行要的权限高于当前会话默认，确认继续？执行会消耗 API 额度。'))) return
-      const second = await todoStore.startExec(id, { confirmed: true })
+      const second = await todoStore.startExec(id, { confirmToken: first.confirmToken })
       if (second.ok) setHandedOff(true)
     }
   }
