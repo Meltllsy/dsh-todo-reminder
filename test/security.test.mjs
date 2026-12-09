@@ -152,6 +152,66 @@ check('原件另存为 .dropped-*', dropped.length === 1)
 
 rmSync(dir, { recursive: true, force: true })
 
+// ── 7. 真起一个 HTTP server，验栅栏在真实请求里生效 ──────────
+{
+  const { createServer, request: httpRequest } = await import('node:http')
+  const { buildTodoRoutes } = await import('../lib/routes.js')
+  const tmp = mkdtempSync(join(tmpdir(), 'dsh-todo-sec-http-'))
+  const svc = new TodoService({ file: join(tmp, 'todos.json') })
+  const gate = makeGate(() => undefined) // 没有 connection 服务 → 走内置栅栏
+  const routes = buildTodoRoutes(svc, undefined, gate)
+  const server = createServer((request, response) => {
+    const path = (request.url ?? '').split('?')[0]
+    const route = routes.find((r) => r.path === path && (r.method ?? 'GET') === request.method)
+    if (route === undefined) {
+      response.writeHead(404).end('nope')
+      return
+    }
+    void route.handler(request, response)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  const call = (path, headers) =>
+    new Promise((resolve) => {
+      const base = { host: `127.0.0.1:${port}` }
+      const request = httpRequest({ host: '127.0.0.1', port, path, method: 'GET', headers: { ...base, ...headers } }, (response) => {
+        let body = ''
+        response.setEncoding('utf8')
+        response.on('data', (chunk) => { body += chunk })
+        response.on('end', () => resolve({ status: response.statusCode, body }))
+      })
+      request.on('error', () => resolve({ status: 0, body: '' }))
+      request.end()
+    })
+
+  const ok = await call('/api/todo/state')
+  check('真请求：回环 Host 放行 state', ok.status === 200 && ok.body.includes('todos'), String(ok.status))
+
+  const evil = await call('/api/todo/state', { host: 'evil.example.com' })
+  check('真请求：外部 Host 被拒', evil.status === 403, String(evil.status))
+
+  const crossSite = await call('/api/todo/state', { 'sec-fetch-site': 'cross-site' })
+  check('真请求：cross-site 被拒', crossSite.status === 403, String(crossSite.status))
+
+  const crossOrigin = await call('/api/todo/state', { origin: 'http://evil.example.com' })
+  check('真请求：跨源 Origin 被拒', crossOrigin.status === 403, String(crossOrigin.status))
+
+  const sameOrigin = await call('/api/todo/state', { origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin' })
+  check('真请求：同源 Origin 放行', sameOrigin.status === 200, String(sameOrigin.status))
+
+  const alias = await call('/api/todo-reminder/state')
+  check('真请求：别名前缀同样生效', alias.status === 200, String(alias.status))
+
+  const aliasBlocked = await call('/api/todo-reminder/state', { host: 'evil.example.com' })
+  check('真请求：别名前缀也拦外部 Host', aliasBlocked.status === 403, String(aliasBlocked.status))
+
+  const gateWired = buildTodoRoutes(svc, undefined, makeGate(() => undefined))
+  check('真请求：每条路由都包了闸门', gateWired.length === routes.length && gateWired.length > 10)
+
+  server.close()
+  rmSync(tmp, { recursive: true, force: true })
+}
+
 const failed = results.filter((r) => r.ok !== true)
 for (const r of results) console.log(`${r.ok ? '✅' : '❌'} ${r.name}${r.detail === undefined ? '' : ` — ${r.detail}`}`)
 console.log(`\n${results.length - failed.length}/${results.length} 通过`)
