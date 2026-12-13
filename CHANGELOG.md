@@ -14,7 +14,8 @@
 ### 修复
 
 - **锚点会话没有被复用**：`TodoService.settings()` 返回的是白名单深拷贝，`execAnchorSessionId` 从来没被拷出来，`ensureAnchor()` 每次都读到 `undefined` —— 于是每执行一次就新建一条「待办执行」顶层会话，正是侧边栏里那串重名会话的来源。现在 `settings()` 带上锚点字段，并按 `exec.workspaceId` 分桶存进 `settings.execAnchors`（旧字段 `execAnchorSessionId` 仍然读得到，作为「未指定工作区」那一桶的兜底）。
-- 自检 `test/subagent.test.mjs` 新增 11 条：标题前缀/截断/空标题、工作区归类、指定工作区、工作区失败降级、跨两次执行复用同一条锚点，共 46 条。
+- **重启后锚点会话恢复不了**：重启之后持久化的锚点不在活体表里，`agents.get()` 拿不到它的 Agent，执行只能退回顶层会话——侧边栏于是又冒出一条重名条目。现在用 `ctx.agents.resume()` 把锚点会话重新加载成活体 Agent，跑完 `dispose()` 还回去；同一锚点的并发执行共用一次 resume。会话确实被删掉（resume 也失败）时清空这一桶并重建一次再试，不会每次都撞同一具尸体。
+- 自检 `test/subagent.test.mjs` 共 54 条（新增 8 条：resume 复用而不新建会话、跑完释放临时 Agent、失效锚点重建），全套 206 条。
 
 ## 0.5.2 — 2026-12-10
 
