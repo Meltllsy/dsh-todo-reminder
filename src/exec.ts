@@ -141,6 +141,20 @@ const SUMMARY_LIMIT = 240
 /** 锚点会话的标题：所有执行会话都挂在它下面。 */
 const ANCHOR_TITLE = '待办执行'
 
+/** 子会话标题里保留的待办标题长度上限（外壳的会话列表只有一行）。 */
+const EXEC_LABEL_LIMIT = 30
+
+/**
+ * 执行子会话的标题：带上待办标题，这样会话列表里一串「待办执行」也能一眼分辨。
+ * 待办没标题时退回锚点标题。
+ */
+export function execSessionLabel(todo: TodoItem): string {
+  const title = (todo.title ?? '').replace(/\s+/g, ' ').trim()
+  if (title === '') return ANCHOR_TITLE
+  const clipped = title.length > EXEC_LABEL_LIMIT ? `${title.slice(0, EXEC_LABEL_LIMIT)}…` : title
+  return `待办 · ${clipped}`
+}
+
 /** 调度执行器。 */
 export class ExecRunner {
   constructor(private readonly deps: ExecDeps) {}
@@ -257,7 +271,7 @@ export class ExecRunner {
       }
       const activation = await subagents.startActivation({
         provider,
-        label: ANCHOR_TITLE,
+        label: execSessionLabel(todo),
         prompt: [{ type: 'text', text: buildPrompt(todo) }],
         parent,
         signal,

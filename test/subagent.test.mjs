@@ -8,7 +8,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { TodoService } from '../lib/service.js'
-import { ExecRunner, pickProvider } from '../lib/exec.js'
+import { ExecRunner, pickProvider, execSessionLabel } from '../lib/exec.js'
 process.env.DSH_HOME = mkdtempSync(join(tmpdir(), 'dsh-home-'))
 // TODO_TEST_HOME
 
@@ -173,6 +173,16 @@ check('没有 getProvider 时按 spawn 试', pickProvider({}) === 'spawn')
     JSON.stringify(second),
   )
   check('只起了一次 activation', subagents.calls.start === 1, String(subagents.calls.start))
+}
+
+// 子会话标题：带待办标题，便于在会话列表里区分（一串「待办执行」根本认不出谁是谁）
+{
+  check('标题带前缀', execSessionLabel({ id: 'x', title: '写周报' }).startsWith('待办 · '), execSessionLabel({ id: 'x', title: '写周报' }))
+  check('标题原样保留', execSessionLabel({ id: 'x', title: '写周报' }) === '待办 · 写周报')
+  check('空标题退回锚点标题', execSessionLabel({ id: 'x', title: '   ' }) === '待办执行')
+  const long = execSessionLabel({ id: 'x', title: '把这一周所有项目的进展、每个决策的来龙去脉、以及下周计划全部汇总成一份周报发给我' })
+  check('超长标题被截断', long.length <= 5 + 30 + 1 && long.endsWith('…'), long)
+  check('换行被压成空格', execSessionLabel({ id: 'x', title: '第一行\n第二行' }) === '待办 · 第一行 第二行')
 }
 
 if (fails.length > 0) {

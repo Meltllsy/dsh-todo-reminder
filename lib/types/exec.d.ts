@@ -130,6 +130,11 @@ export interface ExecStartResult {
     /** `confirm-required` 时一并给出：界面拿它再发一次才算用户真点过。 */
     confirmToken?: string;
 }
+/**
+ * 执行子会话的标题：带上待办标题，这样会话列表里一串「待办执行」也能一眼分辨。
+ * 待办没标题时退回锚点标题。
+ */
+export declare function execSessionLabel(todo: TodoItem): string;
 /** 调度执行器。 */
 export declare class ExecRunner {
     private readonly deps;
