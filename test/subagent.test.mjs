@@ -265,6 +265,65 @@ check('没有 getProvider 时按 spawn 试', pickProvider({}) === 'spawn')
   check('锚点 id 落进了 settings', typeof service.state().settings.execAnchors?.default === 'string', JSON.stringify(service.state().settings))
 }
 
+// ⑨ 重启之后：持久化的锚点不在活体表里，要能 resume 回来，并且用完释放
+{
+  const subagents = fakeSubagents()
+  const resumed = []
+  const disposed = []
+  const { service, runner, controller } = makeRunner({ subagents, agent: undefined })
+  // 让 get() 一开始拿不到，resume() 才把它「加载」回来
+  const realRunner = new ExecRunner({
+    service,
+    getController: () => controller,
+    getSubagents: () => subagents,
+    getAgents: () => ({
+      get: () => undefined,
+      async resume({ resumeSessionId }) {
+        resumed.push(resumeSessionId)
+        return {
+          agent: { id: resumeSessionId },
+          async dispose() {
+            disposed.push(resumeSessionId)
+          },
+        }
+      },
+    }),
+  })
+  service.setSettings({ execAnchors: { default: 'anchor-restart' } })
+  const todo = service.add({ title: '重启后第一次执行', exec: { target: 'session', prompt: 'x' } })
+  const started = await realRunner.start(todo.id)
+  check('重启后能用旧锚点启动', started.ok === true, JSON.stringify(started))
+  check('resume 拿到的是持久化的那条会话', resumed[0] === 'anchor-restart', JSON.stringify(resumed))
+  check('没有因为拿不到 Agent 就丢掉复用', controller.calls.create === 0, String(controller.calls.create))
+  const run = await settle(service, started.run.id)
+  check('resume 起来的那次能跑完', run?.status === 'done', String(run?.status))
+  check('跑完把临时 resume 的 Agent 释放了', disposed[0] === 'anchor-restart', JSON.stringify(disposed))
+}
+
+// ⑩ 锚点会话已经被删掉（resume 也失败）：清掉这一桶，建一条新的重试
+{
+  const subagents = fakeSubagents()
+  const { service, controller } = makeRunner({ subagents })
+  service.setSettings({ execAnchors: { default: 'anchor-gone' }, execAnchorSessionId: 'anchor-gone' })
+  const runner = new ExecRunner({
+    service,
+    getController: () => controller,
+    getSubagents: () => subagents,
+    getAgents: () => ({
+      get: () => undefined,
+      async resume() {
+        throw new Error('session not found')
+      },
+    }),
+  })
+  const todo = service.add({ title: '锚点没了也要能跑', exec: { target: 'session', prompt: 'x' } })
+  const started = await runner.start(todo.id)
+  const run = await settle(service, started.run.id)
+  check('锚点失效后退回顶层会话也能跑完', run?.status === 'done', String(run?.status))
+  check('失效的锚点被清掉了', service.state().settings.execAnchorSessionId !== 'anchor-gone', JSON.stringify(service.state().settings.execAnchorSessionId))
+  check('重试时建了一条新会话', controller.calls.create >= 1, String(controller.calls.create))
+}
+
 if (fails.length > 0) {
   console.error('❌ 失败 ' + fails.length + ' 条：')
   for (const f of fails) console.error(' - ' + f)

@@ -63,10 +63,25 @@ export interface SessionControllerLike {
  * 驱动不了。正确的驱动入口是 `ctx.subagents.startActivation()`，
  * 而它要一个**活着的 parent Agent**——所以这里只保留 `get`。
  */
+/** 活体 Agent 的最小形状（`ctx.agents.get()` 的返回值）。 */
+export interface AgentLike {
+    id: string;
+}
+/** `ctx.agents.resume()` 的返回值里我们用到的那部分。 */
+export interface AgentHandleLike {
+    agent: AgentLike;
+    dispose(): Promise<void>;
+}
 export interface AgentsLike {
-    get?(id: string): {
-        id: string;
-    } | undefined;
+    get?(id: string): AgentLike | undefined;
+    /**
+     * 把持久化的会话重新加载成活体 Agent。重启之后锚点会话没被打开过就拿不到 Agent，
+     * 只能用这个入口把它拉起来；老宿主没有该方法时保持降级。
+     */
+    resume?(options: {
+        resumeSessionId: string;
+        signal?: AbortSignal;
+    }): Promise<AgentHandleLike>;
 }
 /** `wait` 之后的收尾结果。 */
 export interface SubagentResultLike {
@@ -156,6 +171,8 @@ export declare function execSessionLabel(todo: TodoItem): string;
 /** 调度执行器。 */
 export declare class ExecRunner {
     private readonly deps;
+    /** 同一锚点的 resume 只跑一次：并发执行时共用同一个 Promise。 */
+    private readonly reviving;
     constructor(deps: ExecDeps);
     /** 当前宿主是否支持真正的后台执行。 */
     available(): boolean;
@@ -170,6 +187,14 @@ export declare class ExecRunner {
      */
     private startActivation;
     /**
+     * 拿到锚点会话的活体 Agent。
+     *
+     * 重启之后持久化的锚点**不在**活体表里（没人打开过它），这时用 `agents.resume()`
+     * 把它加载回来——否则每次重启后的第一次执行都会退化成「顶层会话」，
+     * 侧边栏里就会又冒出一条新的重名会话。
+     */
+    private resolveAnchorAgent;
+    /**
      * 等 subagent 跑完：成功 → 待办置完成 + 写摘要；其它 → 保持未完成。
      * 结果由 activation.result 直接兑现，不用再轮询会话。
      */
@@ -182,6 +207,11 @@ export declare class ExecRunner {
      * 那个名字对用户没有任何信息量。工作区相关失败一律忽略，执行不受影响。
      */
     private ensureAnchor;
+    /**
+     * 忘记一条失效的锚点：只清这一桶，下次执行会重建。
+     * 会话被删掉/移走之后必须清，否则每次都会撞同一具尸体。
+     */
+    private forgetAnchor;
     /** 建/取执行工作区。宿主没有 workspaceRegistry、或目录建不出来 → undefined。 */
     private ensureWorkspace;
     /** 把（可能是历史遗留的）锚点会话挂进工作区；幂等，失败只记现场。 */
