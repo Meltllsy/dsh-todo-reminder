@@ -110,6 +110,8 @@ export interface ExecDeps {
   getSubagents?(): SubagentsLike | undefined
   /** `ctx.get('agents')`：拿到锚点会话的活体 Agent 给 subagents 当 parent。 */
   getAgents?(): AgentsLike | undefined
+  /** `ctx.get('workspaceRegistry')`：把执行会话归到具名工作区（只影响侧边栏归类）。 */
+  getWorkspaceRegistry?(): WorkspaceRegistryLike | undefined
 }
 
 export type ExecError =
@@ -143,6 +145,34 @@ const ANCHOR_TITLE = '待办执行'
 
 /** 子会话标题里保留的待办标题长度上限（外壳的会话列表只有一行）。 */
 const EXEC_LABEL_LIMIT = 30
+
+/** 执行工作区的目录名（纯 ASCII，避免跨平台路径麻烦）。 */
+const EXEC_WORKSPACE_DIRNAME = 'exec-workspace'
+
+/** 「没指定工作区」那一桶锚点的 key。 */
+const ANCHOR_BUCKET_DEFAULT = 'default'
+
+/**
+ * 侧边栏里这个分组显示的名字。默认没有工作区时所有执行会话都会掉进「未分组」，
+ * 名字等于什么都没说；挂到一个具名工作区之后，用户一眼知道这组是谁产生的。
+ */
+export const EXEC_WORKSPACE_TITLE = '待办执行'
+
+/** `workspaceRegistry`（可选服务，缺了就退回「未分组」）。 */
+export interface WorkspaceRegistryLike {
+  create(path: string, title?: string): Promise<WorkspaceLike | undefined>
+}
+
+/** `workspaceRegistry.create()` 的返回值里我们用到的那部分。 */
+export interface WorkspaceLike {
+  id: string
+  attachSession?(sessionId: string): Promise<void>
+}
+
+/** 执行工作区的绝对路径：数据目录下的 `exec-workspace/`。 */
+export function execWorkspaceDir(): string {
+  return join(todoHomeDir(), 'todo-reminder', EXEC_WORKSPACE_DIRNAME)
+}
 
 /**
  * 执行子会话的标题：带上待办标题，这样会话列表里一串「待办执行」也能一眼分辨。
@@ -335,28 +365,70 @@ export class ExecRunner {
   /**
    * 取「待办执行」锚点会话：记在 settings 里，跨重启复用；没有就建一条并改名。
    * 改名失败不影响功能（只是外壳里显示成"新会话"）。
+   *
+   * 顺手把会话挂进具名的执行工作区：不挂的话侧边栏会把它塞进「未分组」，
+   * 那个名字对用户没有任何信息量。工作区相关失败一律忽略，执行不受影响。
    */
   private async ensureAnchor(
     controller: SessionControllerLike,
     config: TodoItem['exec'],
     signal: AbortSignal,
   ): Promise<string> {
-    const cached = this.deps.service.state().settings.execAnchorSessionId
-    if (cached !== undefined && cached !== '') return cached
+    const key = config?.workspaceId ?? ANCHOR_BUCKET_DEFAULT
+    const settings = this.deps.service.state().settings
+    const cached =
+      settings.execAnchors?.[key] ??
+      (key === ANCHOR_BUCKET_DEFAULT ? settings.execAnchorSessionId : undefined)
+    // 指定了工作区的待办：锚点落在那个工作区里，分组名就是项目名，本来就清楚。
+    // 没指定的才需要专用工作区，避免掉进「未分组」。
+    const dedicated = config?.workspaceId === undefined ? await this.ensureWorkspace() : undefined
+    if (cached !== undefined && cached !== '') {
+      await this.attachToWorkspace(dedicated, cached)
+      return cached
+    }
     const created = await controller.create(
       {
-        ...(config?.workspaceId === undefined ? {} : { workspaceId: config.workspaceId }),
+        ...(config?.workspaceId === undefined
+          ? dedicated === undefined
+            ? {}
+            : { workspaceId: dedicated.id }
+          : { workspaceId: config.workspaceId }),
         ...(config?.presetId === undefined ? {} : { agentPreset: config.presetId }),
       },
       signal,
     )
-    this.deps.service.setSettings({ execAnchorSessionId: created.sessionId })
+    this.deps.service.setSettings({ execAnchors: { [key]: created.sessionId } })
+    await this.attachToWorkspace(dedicated, created.sessionId)
     try {
       await controller.rename?.({ sessionId: created.sessionId, title: ANCHOR_TITLE }, signal)
     } catch {
       // 宿主没有 rename 或改名失败：不影响执行。
     }
     return created.sessionId
+  }
+
+  /** 建/取执行工作区。宿主没有 workspaceRegistry、或目录建不出来 → undefined。 */
+  private async ensureWorkspace(): Promise<WorkspaceLike | undefined> {
+    const registry = this.deps.getWorkspaceRegistry?.()
+    if (registry?.create === undefined) return undefined
+    const dir = execWorkspaceDir()
+    try {
+      mkdirSync(dir, { recursive: true })
+      return await registry.create(dir, EXEC_WORKSPACE_TITLE)
+    } catch (error) {
+      traceFailure('workspace', error)
+      return undefined
+    }
+  }
+
+  /** 把（可能是历史遗留的）锚点会话挂进工作区；幂等，失败只记现场。 */
+  private async attachToWorkspace(workspace: WorkspaceLike | undefined, sessionId: string): Promise<void> {
+    if (workspace?.attachSession === undefined) return
+    try {
+      await workspace.attachSession(sessionId)
+    } catch (error) {
+      traceFailure('workspace-attach', error)
+    }
   }
 
   /** 取消一次执行（同时取消 host 上的会话）。 */

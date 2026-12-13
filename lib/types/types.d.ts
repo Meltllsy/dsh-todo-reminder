@@ -114,8 +114,16 @@ export interface TodoSettings {
     /**
      * 「待办执行」锚点会话 id：每次执行都建成它的 subagent 会话，
      * 侧边栏顶层只会多这一条，而不是每次执行多一条。
+     *
+     * 旧字段，只用于「没指定工作区」的那一桶；新代码读写 {@link execAnchors}。
      */
     execAnchorSessionId?: string;
+    /**
+     * 按工作区分桶的锚点会话：key 是待办 `exec.workspaceId`（没指定时是 `default`）。
+     * 分桶是为了让侧边栏的分组名说人话——没指定工作区的执行归到「待办执行」工作区，
+     * 指定了的就落在那个项目自己的分组里，而不是全塞进「未分组」。
+     */
+    execAnchors?: Record<string, string>;
 }
 export declare const DEFAULT_TODO_SETTINGS: TodoSettings;
 /** 清洗分钟数列表：只留 1..1440 的整数、去重、升序、限长 8。空返回空数组。 */

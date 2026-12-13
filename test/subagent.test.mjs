@@ -73,13 +73,14 @@ function fakeSubagents({ providers = ['spawn'], result = { stopReason: 'complete
   }
 }
 
-function makeRunner({ subagents, controller = fakeController(), agent = { id: 'anchor-1' } } = {}) {
+function makeRunner({ subagents, controller = fakeController(), agent = { id: 'anchor-1' }, registry } = {}) {
   const file = join(dir, 'todos-' + fileNo++ + '.json')
   const service = new TodoService(file)
   const runner = new ExecRunner({
     service,
     getController: () => controller,
     ...(subagents === undefined ? {} : { getSubagents: () => subagents }),
+    ...(registry === undefined ? {} : { getWorkspaceRegistry: () => registry }),
     getAgents: () => ({
       get: (id) => (agent !== undefined && agent.id === id ? agent : undefined),
     }),
@@ -183,6 +184,85 @@ check('没有 getProvider 时按 spawn 试', pickProvider({}) === 'spawn')
   const long = execSessionLabel({ id: 'x', title: '把这一周所有项目的进展、每个决策的来龙去脉、以及下周计划全部汇总成一份周报发给我' })
   check('超长标题被截断', long.length <= 5 + 30 + 1 && long.endsWith('…'), long)
   check('换行被压成空格', execSessionLabel({ id: 'x', title: '第一行\n第二行' }) === '待办 · 第一行 第二行')
+}
+
+// ⑤ 工作区分组：没指定工作区 → 归到具名的「待办执行」工作区（不再掉「未分组」）
+{
+  const calls = { create: 0, attach: [] }
+  const registry = {
+    async create(path, title) {
+      calls.create += 1
+      calls.path = path
+      calls.title = title
+      return {
+        id: 'ws-exec',
+        async attachSession(id) {
+          calls.attach.push(id)
+        },
+      }
+    },
+  }
+  const subagents = fakeSubagents()
+  const { service, runner, controller } = makeRunner({ subagents, registry })
+  const todo = service.add({ title: '归组测试', exec: { target: 'session', prompt: 'x' } })
+  const started = await runner.start(todo.id)
+  check('启动了', started.ok === true, JSON.stringify(started))
+  check('工作区只建/取一次', calls.create === 1, String(calls.create))
+  check('工作区标题是「待办执行」', calls.title === '待办执行', String(calls.title))
+  check('工作区目录落在数据目录下', String(calls.path).includes('exec-workspace'), String(calls.path))
+  check('锚点会话挂进工作区', calls.attach.includes('anchor-1'), JSON.stringify(calls.attach))
+  check('锚点按 default 桶记账', service.state().settings.execAnchors?.default === 'anchor-1', JSON.stringify(service.state().settings.execAnchors))
+  check('建锚点时带上了 workspaceId', String(controller.calls.create) === '1', String(controller.calls.create))
+  await settle(service, started.run.id)
+}
+
+// ⑥ 指定了工作区的待办：不建专用工作区，锚点落在那个工作区
+{
+  let created = 0
+  const registry = {
+    async create() {
+      created += 1
+      return { id: 'ws-should-not-be-used' }
+    },
+  }
+  const subagents = fakeSubagents()
+  const { service, runner } = makeRunner({ subagents, registry })
+  const todo = service.add({ title: '在项目里跑', exec: { target: 'session', workspaceId: 'ws-project', prompt: 'x' } })
+  const started = await runner.start(todo.id)
+  check('启动了', started.ok === true, JSON.stringify(started))
+  check('指定工作区时不建专用工作区', created === 0, String(created))
+  check('按 workspaceId 分桶', service.state().settings.execAnchors?.['ws-project'] === 'anchor-1', JSON.stringify(service.state().settings.execAnchors))
+  await settle(service, started.run.id)
+}
+
+// ⑦ 工作区取不到（老宿主 / 目录建不出来）：执行照常，只是回到「未分组」
+{
+  const registry = {
+    async create() {
+      throw new Error('no such service')
+    },
+  }
+  const subagents = fakeSubagents()
+  const { service, runner } = makeRunner({ subagents, registry })
+  const todo = service.add({ title: '没有工作区也要跑', exec: { target: 'session', prompt: 'x' } })
+  const started = await runner.start(todo.id)
+  check('工作区失败不影响启动', started.ok === true, JSON.stringify(started))
+  const run = await settle(service, started.run.id)
+  check('工作区失败也能跑完', run?.status === 'done', String(run?.status))
+}
+
+// ⑧ 两次执行复用同一条锚点（settings 的深拷贝曾经把锚点 id 丢掉，每次执行多一条会话）
+{
+  const subagents = fakeSubagents()
+  const { service, runner, controller } = makeRunner({ subagents })
+  const first = service.add({ title: '第一条', exec: { target: 'session', prompt: 'x' } })
+  const second = service.add({ title: '第二条', exec: { target: 'session', prompt: 'x' } })
+  const a = await runner.start(first.id)
+  await settle(service, a.run.id)
+  const b = await runner.start(second.id)
+  await settle(service, b.run.id)
+  check('两次执行只建一条锚点', controller.calls.create === 1, String(controller.calls.create))
+  check('锚点 id 落进了 settings', typeof service.state().settings.execAnchors?.default === 'string', JSON.stringify(service.state().settings))
 }
 
 if (fails.length > 0) {

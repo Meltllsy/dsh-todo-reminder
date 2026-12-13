@@ -120,6 +120,8 @@ export interface ExecDeps {
     getSubagents?(): SubagentsLike | undefined;
     /** `ctx.get('agents')`：拿到锚点会话的活体 Agent 给 subagents 当 parent。 */
     getAgents?(): AgentsLike | undefined;
+    /** `ctx.get('workspaceRegistry')`：把执行会话归到具名工作区（只影响侧边栏归类）。 */
+    getWorkspaceRegistry?(): WorkspaceRegistryLike | undefined;
 }
 export type ExecError = 'not-found' | 'already-done' | 'no-exec-config' | 'confirm-required' | 'already-running' | 'already-ran' | 'daily-limit' | 'exec-unsupported' | 'start-failed';
 export interface ExecStartResult {
@@ -130,6 +132,22 @@ export interface ExecStartResult {
     /** `confirm-required` 时一并给出：界面拿它再发一次才算用户真点过。 */
     confirmToken?: string;
 }
+/**
+ * 侧边栏里这个分组显示的名字。默认没有工作区时所有执行会话都会掉进「未分组」，
+ * 名字等于什么都没说；挂到一个具名工作区之后，用户一眼知道这组是谁产生的。
+ */
+export declare const EXEC_WORKSPACE_TITLE = "\u5F85\u529E\u6267\u884C";
+/** `workspaceRegistry`（可选服务，缺了就退回「未分组」）。 */
+export interface WorkspaceRegistryLike {
+    create(path: string, title?: string): Promise<WorkspaceLike | undefined>;
+}
+/** `workspaceRegistry.create()` 的返回值里我们用到的那部分。 */
+export interface WorkspaceLike {
+    id: string;
+    attachSession?(sessionId: string): Promise<void>;
+}
+/** 执行工作区的绝对路径：数据目录下的 `exec-workspace/`。 */
+export declare function execWorkspaceDir(): string;
 /**
  * 执行子会话的标题：带上待办标题，这样会话列表里一串「待办执行」也能一眼分辨。
  * 待办没标题时退回锚点标题。
@@ -159,8 +177,15 @@ export declare class ExecRunner {
     /**
      * 取「待办执行」锚点会话：记在 settings 里，跨重启复用；没有就建一条并改名。
      * 改名失败不影响功能（只是外壳里显示成"新会话"）。
+     *
+     * 顺手把会话挂进具名的执行工作区：不挂的话侧边栏会把它塞进「未分组」，
+     * 那个名字对用户没有任何信息量。工作区相关失败一律忽略，执行不受影响。
      */
     private ensureAnchor;
+    /** 建/取执行工作区。宿主没有 workspaceRegistry、或目录建不出来 → undefined。 */
+    private ensureWorkspace;
+    /** 把（可能是历史遗留的）锚点会话挂进工作区；幂等，失败只记现场。 */
+    private attachToWorkspace;
     /** 取消一次执行（同时取消 host 上的会话）。 */
     cancel(runId: string): Promise<{
         ok: boolean;

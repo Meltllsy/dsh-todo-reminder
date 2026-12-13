@@ -30,6 +30,11 @@ export interface TodoSettingsPatch {
   dock?: Partial<DockSettings>
   /** 传入锚点会话 id；空串表示清掉（下次执行会重新建一条）。 */
   execAnchorSessionId?: string
+  /**
+   * 按工作区分桶的锚点表：整表覆盖，值为空串表示删掉这一桶。
+   * 空对象表示清空全部锚点（下次执行重新建）。
+   */
+  execAnchors?: Record<string, string>
 }
 
 export class TodoService {
@@ -223,6 +228,16 @@ export class TodoService {
       if (patch.execAnchorSessionId === '') delete this.doc.settings.execAnchorSessionId
       else this.doc.settings.execAnchorSessionId = patch.execAnchorSessionId
     }
+    if (typeof patch.execAnchors === 'object' && patch.execAnchors !== null) {
+      const next: Record<string, string> = { ...(this.doc.settings.execAnchors ?? {}) }
+      for (const [key, value] of Object.entries(patch.execAnchors)) {
+        if (typeof value !== 'string') continue
+        if (value === '') delete next[key]
+        else next[key] = value
+      }
+      if (Object.keys(next).length === 0) delete this.doc.settings.execAnchors
+      else this.doc.settings.execAnchors = next
+    }
     this.flush()
     return this.settings()
   }
@@ -234,6 +249,12 @@ export class TodoService {
       snoozeMinutes: [...this.doc.settings.snoozeMinutes],
       sound: { ...this.doc.settings.sound },
       dock: { ...this.doc.settings.dock },
+      ...(this.doc.settings.execAnchorSessionId === undefined
+        ? {}
+        : { execAnchorSessionId: this.doc.settings.execAnchorSessionId }),
+      ...(this.doc.settings.execAnchors === undefined
+        ? {}
+        : { execAnchors: { ...this.doc.settings.execAnchors } }),
     }
   }
 

@@ -12,7 +12,13 @@ import { DEFAULT_TICK_MS, TodoService, type TodoServiceConfig } from './service.
 import { buildTodoRoutes } from './routes.js'
 import { makeGate, type ConnectionFace } from './guard.js'
 import { makeTodoTools } from './tools.js'
-import { ExecRunner, type AgentsLike, type SessionControllerLike, type SubagentsLike } from './exec.js'
+import {
+  ExecRunner,
+  type AgentsLike,
+  type SessionControllerLike,
+  type SubagentsLike,
+  type WorkspaceRegistryLike,
+} from './exec.js'
 
 /** host 上下文最小接口（webServer / timer / tools / systemPrompt 由 cordis 注入）。 */
 export interface TodoHostContext {
@@ -59,6 +65,7 @@ export function apply(ctx: TodoHostContext, config: TodoServiceConfig = {}): voi
     getController: () => ctx.get?.<SessionControllerLike>('sessionController'),
     getSubagents: () => ctx.get?.<SubagentsLike>('subagents'),
     getAgents: () => ctx.get?.<AgentsLike>('agents'),
+    getWorkspaceRegistry: () => ctx.get?.<WorkspaceRegistryLike>('workspaceRegistry'),
   })
 
   // 路由（含 SSE 事件流）：fiber dispose 自动注销。

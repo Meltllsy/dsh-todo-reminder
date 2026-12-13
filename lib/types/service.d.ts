@@ -20,6 +20,11 @@ export interface TodoSettingsPatch {
     dock?: Partial<DockSettings>;
     /** 传入锚点会话 id；空串表示清掉（下次执行会重新建一条）。 */
     execAnchorSessionId?: string;
+    /**
+     * 按工作区分桶的锚点表：整表覆盖，值为空串表示删掉这一桶。
+     * 空对象表示清空全部锚点（下次执行重新建）。
+     */
+    execAnchors?: Record<string, string>;
 }
 export declare class TodoService {
     private doc;

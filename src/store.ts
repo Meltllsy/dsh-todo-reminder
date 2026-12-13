@@ -157,6 +157,14 @@ function normalizeSettings(raw: unknown): TodoSettings {
     base.execAnchorSessionId = record.execAnchorSessionId
   }
 
+  if (typeof record.execAnchors === 'object' && record.execAnchors !== null && !Array.isArray(record.execAnchors)) {
+    const anchors: Record<string, string> = {}
+    for (const [key, value] of Object.entries(record.execAnchors as Record<string, unknown>)) {
+      if (typeof value === 'string' && value !== '') anchors[key] = value
+    }
+    if (Object.keys(anchors).length > 0) base.execAnchors = anchors
+  }
+
   return base
 }
 
